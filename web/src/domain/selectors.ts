@@ -126,7 +126,7 @@ export function standings(room: Room, options: StandingsOptions = {}): Standing[
 
 /** Whether the room and players may see scores. The host always can. */
 export const scoresHidden = (room: Room) =>
-  room.display.hideScores || (room.phase !== 'finished' &&
+  room.display.hideScores || room.display.scene === 'hidden' || (room.phase !== 'finished' &&
   (room.config.leaderboard === 'hidden' ||
     (room.config.leaderboard === 'between-rounds' && ['armed', 'capturing', 'answering'].includes(room.phase))))
 

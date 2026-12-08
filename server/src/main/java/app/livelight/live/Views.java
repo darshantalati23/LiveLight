@@ -149,9 +149,10 @@ public final class Views {
 
     static boolean scoresVisible(Snapshot s) {
         Room r = s.room();
-        if (r.finished()) return !r.hideScores();
+        if (r.hideScores() || r.scene().equals("hidden")) return false;
+        if (r.finished()) return true;
         boolean playing = s.attempt() != null && s.attempt().status() != Attempt.Status.RESOLVED;
-        return !r.hideScores() && !r.leaderboard().equals("hidden") && !(r.leaderboard().equals("between-rounds") && playing);
+        return !r.leaderboard().equals("hidden") && !(r.leaderboard().equals("between-rounds") && playing);
     }
 
     private static Game game(Snapshot s, Presence presence, boolean withScores, boolean withRound) {
