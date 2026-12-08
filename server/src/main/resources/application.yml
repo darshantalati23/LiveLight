@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: livelight-server
+  datasource:
+    url: ${LIVELIGHT_DB_URL:jdbc:postgresql://localhost:5432/livelight}
+    username: ${LIVELIGHT_DB_USER:livelight}
+    password: ${LIVELIGHT_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 5000
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  error:
+    include-message: never
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+livelight:
+  # Turn off only for plain-HTTP use on a local network.
+  secure-cookies: ${LIVELIGHT_SECURE_COOKIES:true}
+  # Extra origins, comma-separated. The app's own origin is always allowed.
+  allowed-origins: ${LIVELIGHT_ALLOWED_ORIGINS:}
+  # True when a reverse proxy that sets X-Real-IP is the only way in.
+  behind-proxy: ${LIVELIGHT_BEHIND_PROXY:false}
