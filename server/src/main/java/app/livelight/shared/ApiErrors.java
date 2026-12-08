@@ -54,6 +54,9 @@ class ApiErrors {
     }
 
     private static ResponseEntity<ApiError> respond(int status, RejectionCode code, String detail) {
-        return ResponseEntity.status(status).body(new ApiError(code, detail));
+        var response = ResponseEntity.status(status);
+        // Limits are counted by the minute.
+        if (status == 429) response.header("Retry-After", "60");
+        return response.body(new ApiError(code, detail));
     }
 }

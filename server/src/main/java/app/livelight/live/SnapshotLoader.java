@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import app.livelight.crew.CohostStore;
 import app.livelight.participant.ParticipantService;
 import app.livelight.participant.TeamService;
 import app.livelight.room.Room;
@@ -30,9 +31,10 @@ public class SnapshotLoader {
     private final RoomEvents events;
     private final TeamService teams;
     private final StageService stages;
+    private final CohostStore cohosts;
 
     SnapshotLoader(RoomStore rooms, RoundStore rounds, ParticipantService participants, ScoreService scores, RoomEvents events,
-                   TeamService teams, StageService stages) {
+                   TeamService teams, StageService stages, CohostStore cohosts) {
         this.rooms = rooms;
         this.rounds = rounds;
         this.participants = participants;
@@ -40,6 +42,7 @@ public class SnapshotLoader {
         this.events = events;
         this.teams = teams;
         this.stages = stages;
+        this.cohosts = cohosts;
     }
 
     /**
@@ -57,6 +60,6 @@ public class SnapshotLoader {
                 definitions.stream().filter(s -> s.ordinal() > 1 && s.status() != Stage.Status.UPCOMING)
                         .collect(Collectors.toMap(Stage::id, stages::eligible)),
                 attempt != null && attempt.ranked() ? rounds.queue(attempt.id()) : List.of(),
-                attempt != null && attempt.number() > 1 ? rounds.previous(attempt) : List.of());
+                attempt != null && attempt.number() > 1 ? rounds.previous(attempt) : List.of(), cohosts.all(roomId));
     }
 }

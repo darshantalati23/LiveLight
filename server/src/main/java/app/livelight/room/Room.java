@@ -10,7 +10,8 @@ public record Room(
         int capacity, boolean lateJoin, boolean requireApproval, String passcodeHash, String leaderboard,
         boolean spectators, int questionSeconds, int answerSeconds, String recoveryKeyHash,
         String scene, String announcement, boolean hideScores, Timer timer,
-        Instant createdAt, Instant startedAt, Instant finishedAt, String participation, boolean selfSelectTeams) {
+        Instant createdAt, Instant startedAt, Instant finishedAt, String participation, boolean selfSelectTeams,
+        UUID ownerId) {
 
     public enum Status { LOBBY, LIVE, FINISHED }
 

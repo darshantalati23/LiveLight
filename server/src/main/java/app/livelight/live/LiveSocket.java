@@ -126,6 +126,7 @@ class LiveSocket extends TextWebSocketHandler {
                 attributes.put(ACCESS, switch (e.code) {
                     case NOT_FOUND -> RoomPublisher.NO_SUCH_ROOM;
                     case SPECTATORS_OFF -> new CloseStatus(4403, "Spectating is off");
+                    case RATE_LIMITED -> ClientConnection.TOO_MANY;
                     default -> RoomPublisher.UNAUTHORIZED;
                 });
             }

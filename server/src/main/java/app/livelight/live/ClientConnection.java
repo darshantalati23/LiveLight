@@ -17,6 +17,8 @@ import org.springframework.web.socket.WebSocketSession;
 class ClientConnection {
 
     static final CloseStatus TOO_SLOW = new CloseStatus(4408, "Too slow or silent");
+    /** The client waits and tries again. */
+    static final CloseStatus TOO_MANY = new CloseStatus(4429, "Too many connections");
     private static final int OUTBOX_SIZE = 64;
     private static final int COMMANDS_PER_WINDOW = 40;
     private static final long WINDOW_MS = 10_000;

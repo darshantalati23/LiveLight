@@ -27,7 +27,7 @@ public class Browser {
     public final Map<String, String> cookies = new TreeMap<>();
     public String origin;
     private final int port;
-    private final String address;
+    public String address;
 
     public Browser(int port) {
         this.port = port;
@@ -43,6 +43,11 @@ public class Browser {
         return moved;
     }
 
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> map(JsonNode json) {
+        return JSON.convertValue(json, Map.class);
+    }
+
     public Response get(String path) {
         return send(request(path).GET());
     }
@@ -50,6 +55,23 @@ public class Browser {
     public Response post(String path, Object body) {
         return send(request(path).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body instanceof String s ? s : JSON.writeValueAsString(body))));
+    }
+
+    public Response put(String path, Object body) {
+        return send(request(path).header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))));
+    }
+
+    public Response delete(String path) {
+        return send(request(path).DELETE());
+    }
+
+    /** Plain text, for downloads. */
+    public String download(String path) {
+        try {
+            return HTTP.send(request(path).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public Response join(String code, String name) {

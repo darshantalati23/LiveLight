@@ -9,6 +9,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
+import app.livelight.crew.CohostStore;
 import app.livelight.participant.Participant;
 import app.livelight.participant.TeamService;
 import app.livelight.room.Room;
@@ -19,6 +20,7 @@ import app.livelight.round.Attempt;
 import app.livelight.round.RoundStore;
 import app.livelight.scoring.ScoreEntry;
 import app.livelight.scoring.Standings;
+import app.livelight.session.Permission;
 
 /**
  * What each role is sent. Clients only ever receive these records, never database
@@ -31,7 +33,12 @@ public final class Views {
     public record Snapshot(Room room, Stage stage, Attempt attempt, Set<UUID> excluded, List<Participant> participants,
                            List<ScoreEntry> scores, List<RoomEvents.Event> events, List<TeamService.Team> teams,
                            List<Stage> stages, Map<UUID, Set<UUID>> qualifiers, List<Attempt.Buzz> queue,
-                           List<RoundStore.Previous> previous) {
+                           List<RoundStore.Previous> previous, List<CohostStore.Cohost> cohosts) {
+
+        /** The same room with other people and scores, for replaying an earlier moment. */
+        public Snapshot at(List<Participant> then, List<ScoreEntry> entries) {
+            return new Snapshot(room, stage, attempt, excluded, then, entries, events, teams, stages, qualifiers, queue, previous, cohosts);
+        }
     }
 
     /** Who is connected right now. Lives in memory, not in the database. */
@@ -79,7 +86,11 @@ public final class Views {
     }
 
     public record Score(UUID id, long seq, UUID participantId, int question, int delta, String action, String note, long at, UUID reverses,
-                        UUID contestantId, UUID stageId, UUID roundId, UUID buzzId, UUID recordedBy) {
+                        UUID contestantId, UUID stageId, UUID roundId, UUID buzzId, UUID recordedBy, String by) {
+    }
+
+    /** Who is looking, when it is a co-host. Null for the host. */
+    public record You(UUID id, String name, String role, List<String> permissions) {
     }
 
     public record LogLine(long seq, long at, String kind, RoomEvents.Data data) {
@@ -95,30 +106,47 @@ public final class Views {
 
     public record HostView(Game game, HostSettings settings, List<HostPerson> people, List<Score> scores, List<LogLine> log,
                            List<TeamService.Team> teams, List<Stage> stages, Map<UUID, List<Standings.Row>> stageBoards,
-                           List<BuzzView> queue, List<RoundStore.Previous> previous, boolean selfSelectTeams, int eligibleCount) {
+                           List<BuzzView> queue, List<RoundStore.Previous> previous, boolean selfSelectTeams, int eligibleCount,
+                           You you, List<CohostStore.Cohost> cohosts, boolean owned) {
     }
 
     private Views() {
     }
 
     static HostView host(Snapshot s, Presence presence) {
+        return desk(s, presence, true, true, null, s.cohosts());
+    }
+
+    /** The host's desk without what this co-host has no use for. */
+    static HostView cohost(Snapshot s, Presence presence, CohostStore.Cohost me) {
+        boolean scores = Permission.SEES_SCORES.stream().anyMatch(me::may);
+        return desk(s, presence, scores, scores || me.may(Permission.ROUNDS), new You(me.id(), me.name(), me.role(), me.permissions()), List.of());
+    }
+
+    private static HostView desk(Snapshot s, Presence presence, boolean withScores, boolean withLog, You you, List<CohostStore.Cohost> cohosts) {
+        boolean visible = withScores || scoresVisible(s);
+        Map<Long, String> authors = s.events().stream().filter(e -> e.data().by() != null)
+                .collect(Collectors.toMap(RoomEvents.Event::seq, e -> e.data().by()));
         Room r = s.room();
         Stage stage = s.stage();
-        return new HostView(game(s, presence, true, true),
+        return new HostView(game(s, presence, visible, true),
                 new HostSettings(r.capacity(), r.lateJoin(), r.requireApproval(), r.passcodeHash() != null, r.spectators(),
                         r.questionSeconds(), r.answerSeconds(),
                         new Scoring(stage.pointsCorrect(), stage.pointsIncorrect(), stage.pointsPartial())),
                 s.participants().stream().map(p -> new HostPerson(p.id(), p.name(), lower(p.status()), p.ready(),
                         presence.players().contains(p.id()), p.joinedAt(), p.teamId())).toList(),
-                s.scores().stream().map(e -> new Score(e.id(), e.seq(), e.participantId(), e.question(), e.delta(), e.action(),
-                        e.note(), e.at().toEpochMilli(), e.reversesId(), e.contestantId(), e.stageId(), e.roundId(), e.buzzId(), e.recordedBy())).toList(),
-                s.events().stream().filter(e -> e.kind() != RoomEvents.Kind.QUIET)
+                !withScores ? List.of() : s.scores().stream().map(e -> new Score(e.id(), e.seq(), e.participantId(), e.question(), e.delta(), e.action(),
+                        e.note(), e.at().toEpochMilli(), e.reversesId(), e.contestantId(), e.stageId(), e.roundId(), e.buzzId(), e.recordedBy(),
+                        authors.getOrDefault(e.seq(), "Host"))).toList(),
+                !withLog ? List.of() : s.events().stream().filter(e -> e.kind() != RoomEvents.Kind.QUIET)
+                        .filter(e -> withScores || e.kind() != RoomEvents.Kind.SCORE && e.kind() != RoomEvents.Kind.JUDGE)
                         .map(e -> new LogLine(e.seq(), e.at().toEpochMilli(), lower(e.kind()), e.data())).toList(),
-                s.teams(), s.stages(), s.stages().stream().filter(t -> t.status() != Stage.Status.UPCOMING)
+                s.teams(), s.stages(), s.stages().stream().filter(t -> visible && t.status() != Stage.Status.UPCOMING)
                         .collect(Collectors.toMap(Stage::id, t -> standings(s, t))),
-                s.queue().stream().map(b -> buzz(s, b, true)).toList(), s.previous(), r.selfSelectTeams(),
+                s.queue().stream().map(b -> buzz(s, b, visible)).toList(), s.previous(), r.selfSelectTeams(),
                 (int) s.participants().stream().filter(p -> blocked(s, p) == null)
-                        .map(p -> TeamService.contestant(r, p)).distinct().count());
+                        .map(p -> TeamService.contestant(r, p)).distinct().count(),
+                you, cohosts, r.ownerId() != null);
     }
 
     static PublicView forPublic(Snapshot s, Presence presence) {
@@ -204,7 +232,8 @@ public final class Views {
         return id == null ? null : TeamService.require(s.teams(), id).name();
     }
 
-    private static List<Standings.Row> standings(Snapshot s, Stage stage) {
+    /** @param stage null for the whole event */
+    public static List<Standings.Row> standings(Snapshot s, Stage stage) {
         List<ScoreEntry> entries = stage == null ? s.scores() : s.scores().stream().filter(e -> stage.id().equals(e.stageId())).toList();
         Set<UUID> scored = entries.stream().map(ScoreEntry::contestantId).collect(Collectors.toSet());
         Set<UUID> occupied = s.participants().stream().filter(Participant::competing).map(Participant::teamId)

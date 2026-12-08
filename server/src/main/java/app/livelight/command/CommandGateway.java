@@ -1,10 +1,12 @@
 package app.livelight.command;
 
 import static app.livelight.shared.Sql.time;
+import static java.util.Map.entry;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -34,9 +36,11 @@ import app.livelight.room.Stage;
 import app.livelight.room.StageService;
 import app.livelight.round.RoundService;
 import app.livelight.scoring.ScoreService;
+import app.livelight.session.Permission;
 import app.livelight.session.Secrets;
 import app.livelight.session.Session;
 import app.livelight.session.SessionService;
+import app.livelight.shared.AuditLog;
 import app.livelight.shared.Rejection;
 import app.livelight.shared.RejectionCode;
 
@@ -51,13 +55,22 @@ public class CommandGateway {
 
     // What each role may send. Anything not listed is refused.
     private static final Set<String> PLAYER_COMMANDS = Set.of("buzz", "ready", "team.select");
-    private static final Set<String> HOST_COMMANDS = Set.of(
-            "event.start", "event.finish", "event.pause",
-            "round.arm", "round.close", "round.reopen", "round.next", "judge",
-            "score.adjust", "score.undo", "timer.start", "timer.hold", "timer.add",
-            "entries.lock", "participant.status", "participant.rename", "display.set",
-            "team.save", "team.remove", "team.assign", "team.captain", "team.player",
-            "stage.save", "stage.complete", "stage.advance");
+    private static final Set<String> HOST_ONLY = Set.of("event.finish");
+    /** Commands a co-host may send with the right permission. The host may send them all. */
+    private static final Map<String, Permission> ORGANISER_COMMANDS = Map.ofEntries(
+            entry("event.start", Permission.ROUNDS), entry("event.pause", Permission.ROUNDS),
+            entry("round.arm", Permission.ROUNDS), entry("round.close", Permission.ROUNDS),
+            entry("round.reopen", Permission.ROUNDS), entry("round.next", Permission.ROUNDS),
+            entry("timer.start", Permission.ROUNDS), entry("timer.hold", Permission.ROUNDS), entry("timer.add", Permission.ROUNDS),
+            entry("judge", Permission.ADJUDICATE),
+            entry("score.adjust", Permission.AWARD), entry("score.undo", Permission.CORRECT),
+            entry("entries.lock", Permission.PARTICIPANTS), entry("participant.status", Permission.PARTICIPANTS),
+            entry("participant.rename", Permission.PARTICIPANTS),
+            entry("team.save", Permission.TEAMS), entry("team.remove", Permission.TEAMS), entry("team.assign", Permission.TEAMS),
+            entry("team.captain", Permission.TEAMS), entry("team.player", Permission.TEAMS),
+            entry("stage.save", Permission.SETTINGS), entry("stage.complete", Permission.SETTINGS), entry("stage.advance", Permission.SETTINGS),
+            entry("display.set", Permission.DISPLAY));
+    private static final Set<String> AUDITED = Set.of("score.adjust", "score.undo");
     private static final Set<String> ALLOWED_AFTER_FINISH = Set.of("score.adjust", "score.undo", "display.set");
     private static final Set<String> SCENES = Set.of("auto", "welcome", "join", "lobby", "stage", "leaderboard",
             "intermission", "hidden", "podium", "completed");
@@ -82,10 +95,11 @@ public class CommandGateway {
     private final RoomPublisher publisher;
     private final TeamService teams;
     private final StageService stages;
+    private final AuditLog audit;
 
     CommandGateway(JdbcClient jdbc, TransactionTemplate transaction, Clock clock, RoomStore rooms, RoomEvents events,
                    SessionService sessions, ParticipantService participants, RoundService rounds, ScoreService scores,
-                   RoomPublisher publisher, TeamService teams, StageService stages) {
+                   RoomPublisher publisher, TeamService teams, StageService stages, AuditLog audit) {
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.clock = clock;
@@ -98,18 +112,20 @@ public class CommandGateway {
         this.publisher = publisher;
         this.teams = teams;
         this.stages = stages;
+        this.audit = audit;
         for (int i = 0; i < queues.length; i++) queues[i] = new ReentrantLock(true);
     }
 
     public CommandResult execute(Session session, Command command) {
-        Set<String> allowed = session.role() == Session.Role.HOST ? HOST_COMMANDS : PLAYER_COMMANDS;
-        if (!allowed.contains(command.type())) return CommandResult.refused(RejectionCode.UNAUTHORIZED);
+        boolean known = session.organiser() ? ORGANISER_COMMANDS.containsKey(command.type())
+                || (session.role() == Session.Role.HOST && HOST_ONLY.contains(command.type())) : PLAYER_COMMANDS.contains(command.type());
+        if (!known) return CommandResult.refused(RejectionCode.UNAUTHORIZED);
         ReentrantLock queue = queues[Math.floorMod(session.roomId().hashCode(), queues.length)];
         queue.lock();
         try {
             return transaction.execute(tx -> handle(tx, session, command));
         } catch (Rejection e) {
-            return CommandResult.refused(e.code);
+            return new CommandResult(e.code, e.detail, false, 0);
         } catch (DataAccessException | TransactionException e) {
             // Usually nothing was saved, but a connection lost during COMMIT leaves it
             // unknown. The snapshot published below shows the client what is true.
@@ -121,18 +137,22 @@ public class CommandGateway {
         }
     }
 
-    private CommandResult handle(TransactionStatus tx, Session session, Command command) {
-        Room room = rooms.lock(session.roomId());
+    private CommandResult handle(TransactionStatus tx, Session connected, Command command) {
+        Room room = rooms.lock(connected.roomId());
         long versionBefore = room.version();
         // Read the clock only now: while we waited for the lock, time passed.
         Instant now = clock.instant();
-        if (!sessions.stillValid(session)) throw new Rejection(RejectionCode.UNAUTHORIZED);
+        // The connection may be hours old. Access and permissions are whatever the database says now.
+        Session session = sessions.refresh(connected).orElseThrow(() -> new Rejection(RejectionCode.UNAUTHORIZED,
+                connected.organiser() ? "Your current session no longer has access to this competition" : null));
 
         String requestHash = Secrets.sha256(command.type() + "|" + command.attemptId() + "|" + command.payload());
         CommandResult earlier = earlierAnswer(session, command.id(), requestHash);
         if (earlier != null) return earlier;
+        requirePermission(session, command);
 
-        if (rounds.expireTimer(new Change(room, now, null, "Timer"))) room = rooms.get(room.id());
+        // A suspended room is frozen, timers included.
+        if (!room.suspended() && rounds.expireTimer(new Change(room, now, "Timer", "timer.expired"))) room = rooms.get(room.id());
 
         // A rejection undoes only what the command itself did. The expired timer
         // above and the remembered answer below are still committed.
@@ -142,8 +162,9 @@ public class CommandGateway {
         try {
             if (room.suspended()) throw new Rejection(RejectionCode.SUSPENDED);
             if (room.finished() && !ALLOWED_AFTER_FINISH.contains(command.type())) throw new Rejection(RejectionCode.FINISHED);
-            boolean host = session.role() == Session.Role.HOST;
-            apply(new Change(room, now, command.id(), host ? "Host" : "Participant", host ? session.auditId() : null), session, command);
+            apply(new Change(room, now, command.id(), session.name(), session.organiser() ? session.auditId() : null, command.type()), session, command);
+            if (AUDITED.contains(command.type()))
+                audit.record(session.auditId(), session.name(), command.type(), room.code(), "Question " + room.questionNumber());
         } catch (Rejection e) {
             tx.rollbackToSavepoint(beforeCommand);
             rejection = e.code;
@@ -158,6 +179,14 @@ public class CommandGateway {
                 .param(room.id()).param(session.actor()).param(command.id()).param(requestHash)
                 .param(rejection == null ? null : rejection.name()).param(detail).param(version).param(time(now)).update();
         return new CommandResult(rejection, detail, false, version);
+    }
+
+    private static void requirePermission(Session session, Command command) {
+        if (session.role() != Session.Role.COHOST) return;
+        // Fixing an earlier score is a different job from handing out a bonus.
+        boolean correction = command.type().equals("score.adjust") && command.payload().path("action").asString("").equals("correction");
+        Permission needed = correction ? Permission.CORRECT : ORGANISER_COMMANDS.get(command.type());
+        if (!session.may(needed)) throw new Rejection(RejectionCode.FORBIDDEN, "You don’t have permission to " + needed.meaning);
     }
 
     private CommandResult earlierAnswer(Session session, UUID commandId, String requestHash) {
@@ -255,11 +284,11 @@ public class CommandGateway {
      */
     @Scheduled(fixedDelay = 250)
     void sweepTimers() {
-        for (UUID roomId : jdbc.sql("SELECT id FROM rooms WHERE timer_ends_at <= ?").param(time(clock.instant())).query(UUID.class).list()) {
+        for (UUID roomId : jdbc.sql("SELECT id FROM rooms WHERE timer_ends_at <= ? AND NOT suspended").param(time(clock.instant())).query(UUID.class).list()) {
             try {
                 transaction.executeWithoutResult(tx -> {
                     Room room = rooms.lock(roomId);
-                    if (rounds.expireTimer(new Change(room, clock.instant(), null, "Timer"))) publisher.publishAfterCommit(roomId);
+                    if (!room.suspended() && rounds.expireTimer(new Change(room, clock.instant(), "Timer", "timer.expired"))) publisher.publishAfterCommit(roomId);
                 });
             } catch (RuntimeException e) {
                 // One broken room must not stop the timers of the others. Tried again next sweep.

@@ -123,6 +123,10 @@ public class RoundStore {
                 .param(result).param(points).param(time(now)).param(hostId).param(buzzId).update() == 1;
     }
 
+    boolean judgedBy(UUID buzzId, UUID organiser) {
+        return jdbc.sql("SELECT judged_by IS NOT DISTINCT FROM ? FROM buzzes WHERE id = ?").param(organiser).param(buzzId).query(Boolean.class).single();
+    }
+
     void resolve(UUID attemptId, String outcome) {
         jdbc.sql("UPDATE attempts SET status = 'RESOLVED', outcome = ? WHERE id = ?").param(outcome).param(attemptId).update();
     }

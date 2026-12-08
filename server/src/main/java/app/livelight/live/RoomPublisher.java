@@ -21,9 +21,12 @@ import org.springframework.web.socket.CloseStatus;
 import app.livelight.live.LiveAccess.Audience;
 import app.livelight.live.Views.Presence;
 import app.livelight.live.Views.Snapshot;
+import app.livelight.crew.CohostStore;
 import app.livelight.room.RoomEvents;
+import app.livelight.session.Session;
 import app.livelight.session.SessionService;
 import app.livelight.shared.Rejection;
+import app.livelight.shared.RejectionCode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -37,6 +40,10 @@ public class RoomPublisher {
     static final CloseStatus NO_SUCH_ROOM = new CloseStatus(4404, "No such room");
     private static final Logger log = LoggerFactory.getLogger(RoomPublisher.class);
     private static final long SILENCE_LIMIT_MS = 35_000;
+    // Each kind has its own allowance, so spectators can never keep players or the host out.
+    private static final int MAX_PER_SESSION = 10;
+    private static final int MAX_PUBLIC_PER_ROOM = 300;
+    private static final int MAX_CONNECTIONS = 5_000;
 
     record Event(int v, String kind, String type, UUID eventId, String room, long version, long serverTime, UUID causedBy, Object payload) {
     }
@@ -51,7 +58,7 @@ public class RoomPublisher {
         final ReentrantLock sending = new ReentrantLock();
 
         Presence presence() {
-            return new Presence(connections.stream().anyMatch(c -> c.grant.audience() == Audience.HOST),
+            return new Presence(connections.stream().anyMatch(c -> c.grant.audience().organiser()),
                     connections.stream().filter(c -> c.grant.audience() == Audience.PARTICIPANT)
                             .map(c -> c.grant.session().participantId()).collect(Collectors.toSet()));
         }
@@ -91,12 +98,16 @@ public class RoomPublisher {
 
     void connect(ClientConnection connection) {
         UUID roomId = connection.grant.room().id();
+        if (full(channels.get(roomId), connection)) {
+            connection.close(ClientConnection.TOO_MANY);
+            return;
+        }
         Channel channel = channels.compute(roomId, (id, existing) -> {
             Channel c = existing == null ? new Channel() : existing;
             c.connections.add(connection);
             return c;
         });
-        // Checked again now that disconnectHosts can see this connection. Otherwise
+        // Checked again now that disconnectRevoked can see this connection. Otherwise
         // one opened during a host recovery could slip through with a revoked session.
         if (connection.grant.session() != null && !sessions.stillValid(connection.grant.session())) {
             connection.close(UNAUTHORIZED);
@@ -116,12 +127,37 @@ public class RoomPublisher {
         publishLater(roomId, 2_000);
     }
 
-    /** Closes the sockets of host sessions that have been revoked. */
-    public void disconnectHosts(UUID roomId) {
+    /** Approximate under simultaneous connects, which is enough to bound memory and work. */
+    private boolean full(Channel channel, ClientConnection connection) {
+        if (openConnections() >= MAX_CONNECTIONS) return !connection.grant.audience().organiser();
+        if (channel == null) return false;
+        Session session = connection.grant.session();
+        long same = channel.connections.stream().filter(c -> session == null ? c.grant.session() == null
+                : c.grant.session() != null && c.grant.session().tokenHash().equals(session.tokenHash())).count();
+        return same >= (session == null ? MAX_PUBLIC_PER_ROOM : MAX_PER_SESSION);
+    }
+
+    public int openConnections() {
+        return channels.values().stream().mapToInt(c -> c.connections.size()).sum();
+    }
+
+    public int connectedPlayers(UUID roomId) {
+        Channel channel = channels.get(roomId);
+        return channel == null ? 0 : channel.presence().players().size();
+    }
+
+    /** Closes the sockets of organisers whose session has ended. */
+    public void disconnectRevoked(UUID roomId) {
         Channel channel = channels.get(roomId);
         if (channel == null) return;
         for (ClientConnection c : channel.connections)
-            if (c.grant.audience() == Audience.HOST && !sessions.stillValid(c.grant.session())) c.close(UNAUTHORIZED);
+            if (c.grant.audience().organiser() && !sessions.stillValid(c.grant.session())) c.close(UNAUTHORIZED);
+    }
+
+    /** Catches sessions that ran out on their own while a desk was left open. */
+    @Scheduled(fixedDelay = 60_000)
+    void disconnectExpired() {
+        channels.keySet().forEach(this::disconnectRevoked);
     }
 
     Object view(LiveAccess.Grant grant) {
@@ -141,7 +177,12 @@ public class RoomPublisher {
             Presence presence = channel.presence();
             String forPublic = null;
             for (ClientConnection c : recipients) {
-                if (c.grant.session() != null) {
+                if (c.grant.audience() == Audience.COHOST) {
+                    // Decided by this snapshot, so nothing is sent after access was taken away.
+                    CohostStore.Cohost me = cohost(snapshot, c.grant);
+                    if (me == null) c.close(UNAUTHORIZED);
+                    else c.send(message(snapshot, Views.cohost(snapshot, presence, me)));
+                } else if (c.grant.session() != null) {
                     c.send(message(snapshot, view(snapshot, presence, c.grant)));
                 } else {
                     if (forPublic == null) forPublic = message(snapshot, view(snapshot, presence, c.grant));
@@ -159,9 +200,18 @@ public class RoomPublisher {
         }
     }
 
+    private static CohostStore.Cohost cohost(Snapshot snapshot, LiveAccess.Grant grant) {
+        return snapshot.cohosts().stream().filter(c -> c.accepted() && c.id().equals(grant.session().auditId())).findFirst().orElse(null);
+    }
+
     private static Object view(Snapshot snapshot, Presence presence, LiveAccess.Grant grant) {
         return switch (grant.audience()) {
             case HOST -> Views.host(snapshot, presence);
+            case COHOST -> {
+                CohostStore.Cohost me = cohost(snapshot, grant);
+                if (me == null) throw new Rejection(RejectionCode.UNAUTHORIZED);
+                yield Views.cohost(snapshot, presence, me);
+            }
             case PARTICIPANT -> Views.participant(snapshot, presence, grant.session().participantId());
             case DISPLAY, SPECTATOR -> Views.forPublic(snapshot, presence);
         };

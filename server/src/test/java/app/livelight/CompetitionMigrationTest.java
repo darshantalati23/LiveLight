@@ -3,6 +3,7 @@ package app.livelight;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.sql.DriverManager;
+import java.util.List;
 import java.util.UUID;
 
 import org.flywaydb.core.Flyway;
@@ -59,6 +60,59 @@ class CompetitionMigrationTest extends ServerTest {
                     assertThat(rows.getBoolean("same_owner")).isTrue();
                     assertThat(rows.getInt("entries")).isEqualTo(2);
                     assertThat(rows.getInt("total")).isZero();
+                }
+
+                // A Phase 2 room: a Ranked team stage with a queue, a score, a qualifier and sessions.
+                sql.execute("""
+                        INSERT INTO rooms (id, code, name, status, capacity, late_join, require_approval, leaderboard, spectators, question_seconds,
+                                           answer_seconds, recovery_key_hash, created_at, expires_at, participation)
+                        VALUES ('00000000-0000-0000-0000-0000000000a1', 'TEAMS', 'Team quiz', 'FINISHED', 10, true, false, 'live', true, 0, 0,
+                                'team-key-hash', now(), timestamptz '2030-01-31 00:00Z', 'team');
+                        INSERT INTO stages (id, room_id, ordinal, name, questions, points_correct, points_incorrect, points_partial, status, mode)
+                        VALUES ('00000000-0000-0000-0000-0000000000a2', '00000000-0000-0000-0000-0000000000a1', 1, 'Heats', 5, 10, -5, 5, 'COMPLETED', 'ranked');
+                        INSERT INTO teams (id, room_id, name, name_key) VALUES ('00000000-0000-0000-0000-0000000000a3', '00000000-0000-0000-0000-0000000000a1', 'Reds', 'reds');
+                        INSERT INTO contestants (id, room_id, team_id) SELECT id, room_id, id FROM teams;
+                        INSERT INTO participants (id, room_id, name, name_key, status, joined_at, team_id)
+                        SELECT '00000000-0000-0000-0000-0000000000a4', room_id, 'Meera', 'meera', 'ACTIVE', now(), id FROM teams;
+                        INSERT INTO rounds SELECT '00000000-0000-0000-0000-0000000000a5', room_id, id, 1, false, now() FROM stages WHERE mode = 'ranked';
+                        INSERT INTO attempts (id, room_id, round_id, number, status, outcome, opened_at, mode)
+                        SELECT '00000000-0000-0000-0000-0000000000a6', room_id, id, 1, 'RESOLVED', 'CORRECT', now(), 'ranked' FROM rounds
+                        WHERE id = '00000000-0000-0000-0000-0000000000a5';
+                        INSERT INTO buzzes (id, room_id, attempt_id, participant_id, offset_ms, accepted_at, result, points, judged_at, contestant_id, mode)
+                        SELECT '00000000-0000-0000-0000-0000000000a7', room_id, id, '00000000-0000-0000-0000-0000000000a4', 5, now(), 'CORRECT', 10, now(),
+                               '00000000-0000-0000-0000-0000000000a3', 'ranked' FROM attempts WHERE mode = 'ranked';
+                        INSERT INTO score_entries (id, room_id, seq, participant_id, stage_id, question_number, buzz_id, action, delta, created_at, contestant_id, round_id)
+                        SELECT gen_random_uuid(), room_id, 1, participant_id, '00000000-0000-0000-0000-0000000000a2', 1, id, 'correct', 10, now(), contestant_id,
+                               '00000000-0000-0000-0000-0000000000a5' FROM buzzes WHERE mode = 'ranked';
+                        INSERT INTO sessions (token_hash, room_id, role, participant_id, created_at, expires_at)
+                        VALUES ('host-hash', '00000000-0000-0000-0000-0000000000a1', 'HOST', null, now(), now() + interval '1 day'),
+                               ('player-hash', '00000000-0000-0000-0000-0000000000a1', 'PARTICIPANT', '00000000-0000-0000-0000-0000000000a4', now(), now() + interval '1 day')
+                        """);
+                config.target("3").load().migrate();
+                try (var rows = sql.executeQuery("""
+                        SELECT r.code, r.recovery_key_hash, r.owner_id, r.retention_days, r.active_at, (SELECT count(*) FROM sessions s WHERE s.room_id = r.id) AS sessions,
+                               (SELECT sum(delta) FROM score_entries e WHERE e.room_id = r.id) AS total,
+                               (SELECT count(*) FROM score_entries e WHERE e.room_id = r.id) AS entries
+                        FROM rooms r ORDER BY r.code
+                        """)) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getString("code")).isEqualTo("MIGRA");
+                    assertThat(rows.getInt("entries")).isEqualTo(2);
+                    assertThat(rows.getInt("total")).isZero();
+                    assertThat(rows.next()).isTrue();
+                    // Still a guest room, recoverable with the same key, and kept as long as before.
+                    assertThat(rows.getString("recovery_key_hash")).isEqualTo("team-key-hash");
+                    assertThat(rows.getObject("owner_id")).isNull();
+                    assertThat(rows.getInt("retention_days")).isEqualTo(30);
+                    assertThat(rows.getTimestamp("active_at").toInstant()).isEqualTo(java.time.Instant.parse("2030-01-01T00:00:00Z"));
+                    assertThat(rows.getInt("sessions")).isEqualTo(2);
+                    assertThat(rows.getInt("total")).isEqualTo(10);
+                }
+                // Deleting a room still takes everything in it and nothing else.
+                sql.execute("DELETE FROM rooms WHERE code = 'TEAMS'");
+                try (var rows = sql.executeQuery("SELECT (SELECT count(*) FROM rooms), (SELECT count(*) FROM participants), (SELECT count(*) FROM sessions)")) {
+                    rows.next();
+                    assertThat(List.of(rows.getInt(1), rows.getInt(2), rows.getInt(3))).containsExactly(1, 1, 0);
                 }
             } finally {
                 // The name contains only the fixed prefix and the hexadecimal UUID made above.

@@ -2,6 +2,7 @@ package app.livelight.support;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,9 +23,13 @@ import app.livelight.support.Live.Ack;
  * if set, otherwise a throwaway Docker container. Never an in-memory substitute.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"livelight.secure-cookies=false", "livelight.behind-proxy=true"})
+        properties = {"livelight.secure-cookies=false", "livelight.behind-proxy=true", "livelight.registration=open",
+                "livelight.admin-setup-code=" + ServerTest.SETUP_CODE})
 @Import(ServerTest.TestClock.class)
 public abstract class ServerTest {
+
+    protected static final String SETUP_CODE = "a-setup-code-only-for-tests";
+    protected static final String PASSWORD = "correct horse battery";
 
     protected record Db(String url, String user, String password) {
     }
@@ -67,6 +72,30 @@ public abstract class ServerTest {
         return new Browser(port);
     }
 
+    /** A browser signed in to a new account. */
+    protected Browser organiser(String name) {
+        Browser b = browser();
+        Browser.Response made = b.post("/account", Map.of("email", email(), "name", name, "password", PASSWORD));
+        if (made.status() != 204) throw new AssertionError(made);
+        return b;
+    }
+
+    protected static String email() {
+        return UUID.randomUUID() + "@example.test";
+    }
+
+    protected static String emailOf(Browser b) {
+        return b.get("/account").body().at("/me/email").stringValue();
+    }
+
+    /** Someone with an hour of administration. */
+    protected Browser admin() {
+        Browser b = organiser("Admin");
+        jdbc.sql("UPDATE accounts SET admin = true WHERE email = ?").param(emailOf(b)).update();
+        if (b.post("/account/admin-session", Map.of("password", PASSWORD)).status() != 204) throw new AssertionError();
+        return b;
+    }
+
     protected static Map<String, Object> settings(Map<String, ?> changes) {
         Map<String, Object> s = new HashMap<>(Map.of("name", "Test quiz", "capacity", 100, "lateJoin", true, "requireApproval", false,
                 "passcode", "", "leaderboard", "live", "spectators", true, "questionSeconds", 0, "answerSeconds", 0));
@@ -78,7 +107,7 @@ public abstract class ServerTest {
 
     /** A room with its host connected. */
     protected class Game {
-        public final Browser hostBrowser = browser();
+        public final Browser hostBrowser;
         public final String code;
         public final String recoveryKey;
         public final Live host;
@@ -88,6 +117,11 @@ public abstract class ServerTest {
         }
 
         public Game(Map<String, ?> changes) {
+            this(browser(), changes);
+        }
+
+        public Game(Browser creator, Map<String, ?> changes) {
+            hostBrowser = creator;
             Browser.Response created = hostBrowser.post("/rooms", settings(changes));
             if (created.status() != 201) throw new AssertionError(created);
             code = created.body().path("code").stringValue();
