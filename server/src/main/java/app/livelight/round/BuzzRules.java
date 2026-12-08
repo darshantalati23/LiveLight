@@ -27,7 +27,7 @@ final class BuzzRules {
         return switch (current.status()) {
             case RESOLVED -> RejectionCode.BUZZER_CLOSED;
             case BUZZED -> current.buzz().participantId().equals(player.id()) ? RejectionCode.ALREADY_DONE : RejectionCode.BEATEN;
-            case ARMED -> excluded.contains(player.id()) ? RejectionCode.NOT_ELIGIBLE : null;
+            case ARMED, CAPTURING -> excluded.contains(player.id()) ? RejectionCode.NOT_ELIGIBLE : null;
         };
     }
 }

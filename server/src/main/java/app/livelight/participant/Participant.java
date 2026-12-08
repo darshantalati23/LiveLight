@@ -2,7 +2,11 @@ package app.livelight.participant;
 
 import java.util.UUID;
 
-public record Participant(UUID id, String name, Status status, boolean ready, long joinedAt) {
+public record Participant(UUID id, String name, Status status, boolean ready, long joinedAt, UUID teamId) {
+
+    public Participant(UUID id, String name, Status status, boolean ready, long joinedAt) {
+        this(id, name, status, ready, joinedAt, null);
+    }
 
     public enum Status { PENDING, ACTIVE, SUSPENDED, REMOVED }
 

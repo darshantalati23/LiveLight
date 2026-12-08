@@ -10,7 +10,7 @@ public record Room(
         int capacity, boolean lateJoin, boolean requireApproval, String passcodeHash, String leaderboard,
         boolean spectators, int questionSeconds, int answerSeconds, String recoveryKeyHash,
         String scene, String announcement, boolean hideScores, Timer timer,
-        Instant createdAt, Instant startedAt, Instant finishedAt) {
+        Instant createdAt, Instant startedAt, Instant finishedAt, String participation, boolean selfSelectTeams) {
 
     public enum Status { LOBBY, LIVE, FINISHED }
 
@@ -19,6 +19,8 @@ public record Room(
     }
 
     public boolean entriesOpen() {
-        return !locked && !finished() && (status == Status.LOBBY || lateJoin);
+        return !locked && !finished() && (status == Status.LOBBY || (lateJoin && !teamPlay()));
     }
+
+    public boolean teamPlay() { return participation.equals("team"); }
 }

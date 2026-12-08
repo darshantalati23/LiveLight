@@ -27,7 +27,7 @@ public class RoomEvents {
 
     /** `phase` uses the frontend's names. `participantId` and `result` are set when the event is about someone. */
     public record Data(String text, String by, int question, int attempt, String phase, boolean practice,
-                       UUID participantId, String result) {
+                       UUID participantId, String result, UUID stageId) {
     }
 
     public record Event(UUID id, long seq, Kind kind, UUID commandId, Data data, Instant at) {
@@ -51,12 +51,14 @@ public class RoomEvents {
         long seq = jdbc.sql("UPDATE rooms SET version = version + 1, expires_at = ? WHERE id = ? RETURNING version")
                 .param(time(change.now().plus(RoomStore.RETENTION))).param(roomId).query(Long.class).single();
         Data data = jdbc.sql("""
-                SELECT r.status, r.question_number, a.status AS attempt_status, a.number, d.practice
+                SELECT r.status, r.question_number, a.status AS attempt_status, a.number, d.practice,
+                       COALESCE(d.stage_id, (SELECT id FROM stages WHERE room_id = r.id
+                       ORDER BY (status <> 'UPCOMING') DESC, CASE WHEN status = 'UPCOMING' THEN ordinal ELSE -ordinal END LIMIT 1)) AS stage_id
                 FROM rooms r LEFT JOIN attempts a ON a.id = r.current_attempt_id LEFT JOIN rounds d ON d.id = a.round_id
                 WHERE r.id = ?""").param(roomId)
                 .query((rs, i) -> new Data(text, change.by(), rs.getInt("question_number"), Math.max(1, rs.getInt("number")),
                         phase(Room.Status.valueOf(rs.getString("status")), rs.getString("attempt_status")),
-                        rs.getBoolean("practice"), participantId, result))
+                        rs.getBoolean("practice"), participantId, result, rs.getObject("stage_id", UUID.class)))
                 .single();
         jdbc.sql("INSERT INTO room_events (room_id, seq, id, kind, command_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?::jsonb, ?)")
                 .param(roomId).param(seq).param(UUID.randomUUID()).param(kind.name()).param(change.commandId())
@@ -78,6 +80,7 @@ public class RoomEvents {
         if (attemptStatus == null) return room == Room.Status.LOBBY ? "lobby" : "ready";
         return switch (attemptStatus) {
             case "ARMED" -> "armed";
+            case "CAPTURING" -> "capturing";
             case "BUZZED" -> "answering";
             default -> "resolved";
         };

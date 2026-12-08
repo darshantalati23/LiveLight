@@ -4,6 +4,8 @@ import static app.livelight.shared.Sql.time;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
@@ -22,11 +24,14 @@ import app.livelight.live.RoomPublisher;
 import app.livelight.participant.DisplayName;
 import app.livelight.participant.Participant;
 import app.livelight.participant.ParticipantService;
+import app.livelight.participant.TeamService;
 import app.livelight.room.Change;
 import app.livelight.room.Room;
 import app.livelight.room.RoomEvents;
 import app.livelight.room.RoomEvents.Kind;
 import app.livelight.room.RoomStore;
+import app.livelight.room.Stage;
+import app.livelight.room.StageService;
 import app.livelight.round.RoundService;
 import app.livelight.scoring.ScoreService;
 import app.livelight.session.Secrets;
@@ -45,12 +50,14 @@ public class CommandGateway {
     private static final Logger log = LoggerFactory.getLogger(CommandGateway.class);
 
     // What each role may send. Anything not listed is refused.
-    private static final Set<String> PLAYER_COMMANDS = Set.of("buzz", "ready");
+    private static final Set<String> PLAYER_COMMANDS = Set.of("buzz", "ready", "team.select");
     private static final Set<String> HOST_COMMANDS = Set.of(
             "event.start", "event.finish", "event.pause",
             "round.arm", "round.close", "round.reopen", "round.next", "judge",
             "score.adjust", "score.undo", "timer.start", "timer.hold", "timer.add",
-            "entries.lock", "participant.status", "participant.rename", "display.set");
+            "entries.lock", "participant.status", "participant.rename", "display.set",
+            "team.save", "team.remove", "team.assign", "team.captain", "team.player",
+            "stage.save", "stage.complete", "stage.advance");
     private static final Set<String> ALLOWED_AFTER_FINISH = Set.of("score.adjust", "score.undo", "display.set");
     private static final Set<String> SCENES = Set.of("auto", "welcome", "join", "lobby", "stage", "leaderboard",
             "intermission", "hidden", "podium", "completed");
@@ -73,10 +80,12 @@ public class CommandGateway {
     private final RoundService rounds;
     private final ScoreService scores;
     private final RoomPublisher publisher;
+    private final TeamService teams;
+    private final StageService stages;
 
     CommandGateway(JdbcClient jdbc, TransactionTemplate transaction, Clock clock, RoomStore rooms, RoomEvents events,
                    SessionService sessions, ParticipantService participants, RoundService rounds, ScoreService scores,
-                   RoomPublisher publisher) {
+                   RoomPublisher publisher, TeamService teams, StageService stages) {
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.clock = clock;
@@ -87,6 +96,8 @@ public class CommandGateway {
         this.rounds = rounds;
         this.scores = scores;
         this.publisher = publisher;
+        this.teams = teams;
+        this.stages = stages;
         for (int i = 0; i < queues.length; i++) queues[i] = new ReentrantLock(true);
     }
 
@@ -131,7 +142,8 @@ public class CommandGateway {
         try {
             if (room.suspended()) throw new Rejection(RejectionCode.SUSPENDED);
             if (room.finished() && !ALLOWED_AFTER_FINISH.contains(command.type())) throw new Rejection(RejectionCode.FINISHED);
-            apply(new Change(room, now, command.id(), "Host"), session, command);
+            boolean host = session.role() == Session.Role.HOST;
+            apply(new Change(room, now, command.id(), host ? "Host" : "Participant", host ? session.auditId() : null), session, command);
         } catch (Rejection e) {
             tx.rollbackToSavepoint(beforeCommand);
             rejection = e.code;
@@ -165,21 +177,45 @@ public class CommandGateway {
             // The player is always the session's own; the message cannot name one.
             case "buzz" -> rounds.buzz(change, session.participantId(), c.attemptId());
             case "ready" -> participants.setReady(change, session.participantId(), c.flag("ready"));
+            case "team.select" -> teams.assign(change, session.participantId(), c.uuid("teamId"), true);
+            case "team.save" -> teams.save(change, optionalId(c, "teamId"), DisplayName.of(c.text("name", 100)));
+            case "team.remove" -> teams.remove(change, c.uuid("teamId"));
+            case "team.assign" -> {
+                UUID teamId = optionalId(c, "teamId");
+                List<UUID> ids = c.has("participantIds") ? c.uuids("participantIds") : List.of(c.uuid("participantId"));
+                teams.assignAll(change, ids, teamId);
+            }
+            case "team.captain", "team.player" -> teams.designate(change, c.uuid("teamId"), optionalId(c, "participantId"), c.type().equals("team.captain"));
+            case "stage.save" -> stages.save(change, optionalId(c, "stageId"), new StageService.Rules(
+                    c.text("name", 60), c.text("mode", 20), c.text("teamPolicy", 20), c.number("questions", 1, 100),
+                    c.number("correct", 0, 10_000), c.number("incorrect", -10_000, 0), c.number("partial", 0, 10_000),
+                    c.number("captureMs", 100, 5_000), c.number("qualifyCount", 0, 500)));
+            case "stage.complete" -> stages.complete(change, c.uuid("stageId"));
+            case "stage.advance" -> stages.advance(change, c.uuid("stageId"), c.uuid("nextStageId"), c.uuids("contestantIds"));
 
             case "event.start" -> rounds.start(change);
             case "event.finish" -> rounds.finish(change);
             case "event.pause" -> rounds.pause(change, c.flag("paused"));
-            case "round.arm" -> rounds.arm(change, c.flag("practice"));
+            case "round.arm" -> rounds.arm(change, c.flag("practice"), optionalId(c, "stageId"));
             case "round.close" -> rounds.close(change, c.attemptId());
             case "round.reopen" -> rounds.reopen(change, c.attemptId());
             case "round.next" -> rounds.next(change, c.attemptId());
             case "judge" -> rounds.judge(change, c.attemptId(), c.choice("result", RoundService.Result.class),
-                    c.has("points") ? c.number("points", -10_000, 10_000) : null);
-            case "timer.start" -> rounds.startTimer(change, c.number("seconds", 1, 600));
-            case "timer.hold" -> rounds.holdTimer(change, c.flag("held"));
-            case "timer.add" -> rounds.addTime(change, c.number("seconds", 1, 600));
-            case "score.adjust" -> scores.adjust(change, c.uuid("participantId"), c.number("delta", -10_000, 10_000),
-                    c.text("action", 20), c.text("note", 80));
+                    c.has("points") ? c.number("points", -10_000, 10_000) : null, optionalId(c, "buzzId"));
+            case "timer.start", "timer.hold", "timer.add" -> {
+                var stage = rooms.stage(change.room().id());
+                UUID stageId = optionalId(c, "stageId");
+                if (((stageId != null || stage.ordinal() > 1) && !stage.id().equals(stageId))
+                        || ((stageId != null || c.attemptId() != null) && !Objects.equals(change.room().currentAttemptId(), c.attemptId())))
+                    throw new Rejection(RejectionCode.STALE_ROUND, "The timer belongs to a different question or stage");
+                if (stage.status() == Stage.Status.COMPLETED)
+                    throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "The stage is complete");
+                if (c.type().equals("timer.start")) rounds.startTimer(change, c.number("seconds", 1, 600));
+                else if (c.type().equals("timer.hold")) rounds.holdTimer(change, c.flag("held"), optionalId(c, "buzzId"));
+                else rounds.addTime(change, c.number("seconds", 1, 600), optionalId(c, "buzzId"));
+            }
+            case "score.adjust" -> scores.adjust(change, c.uuid(c.has("contestantId") ? "contestantId" : "participantId"),
+                    optionalId(c, "stageId"), c.number("delta", -10_000, 10_000), c.text("action", 20), c.text("note", 80));
             case "score.undo" -> scores.undo(change, c.uuid("entryId"));
             case "participant.status" -> {
                 Participant.Status status = c.choice("status", Participant.Status.class);
@@ -195,6 +231,10 @@ public class CommandGateway {
             case "display.set" -> setDisplay(change, c);
             default -> throw new IllegalStateException("No handler for " + c.type());
         }
+    }
+
+    private static UUID optionalId(Command c, String key) {
+        return c.has(key) ? c.uuid(key) : null;
     }
 
     private void setDisplay(Change change, Command c) {

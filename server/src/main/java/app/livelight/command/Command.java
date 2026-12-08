@@ -47,7 +47,7 @@ public record Command(UUID id, String type, UUID attemptId, JsonNode payload) {
 
     List<UUID> uuids(String field) {
         JsonNode nodes = payload.path(field);
-        if (!nodes.isArray() || nodes.isEmpty()) throw invalid(field);
+        if (!nodes.isArray() || nodes.isEmpty() || nodes.size() > 500) throw invalid(field);
         List<UUID> ids = new ArrayList<>();
         for (JsonNode node : nodes) ids.add(uuid(node, field));
         return ids;

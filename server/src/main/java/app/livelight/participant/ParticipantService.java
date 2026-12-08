@@ -33,7 +33,8 @@ public class ParticipantService {
     public List<Participant> all(UUID roomId) {
         return jdbc.sql("SELECT * FROM participants WHERE room_id = ? ORDER BY joined_at, id").param(roomId)
                 .query((rs, i) -> new Participant(rs.getObject("id", UUID.class), rs.getString("name"),
-                        Status.valueOf(rs.getString("status")), rs.getBoolean("ready"), instant(rs, "joined_at").toEpochMilli()))
+                        Status.valueOf(rs.getString("status")), rs.getBoolean("ready"), instant(rs, "joined_at").toEpochMilli(),
+                        rs.getObject("team_id", UUID.class)))
                 .list();
     }
 
@@ -57,6 +58,10 @@ public class ParticipantService {
         jdbc.sql("INSERT INTO participants (id, room_id, name, name_key, status, joined_at) VALUES (?, ?, ?, ?, ?, ?)")
                 .param(id).param(room.id()).param(name.text()).param(name.key()).param(status.name())
                 .param(time(change.now())).update();
+        if (!room.teamPlay()) {
+            jdbc.sql("INSERT INTO contestants (id, room_id, participant_id) VALUES (?, ?, ?)")
+                    .param(id).param(room.id()).param(id).update();
+        }
         events.append(change, Kind.PEOPLE, name.text() + (status == Status.PENDING ? " asked to join" : " joined"));
         return id;
     }
