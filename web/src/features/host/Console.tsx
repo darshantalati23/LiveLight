@@ -96,8 +96,7 @@ export function Console() {
   const tabs: { value: Tab; label: string }[] = [
     { value: 'scores', label: 'Scores' },
     { value: 'people', label: pending ? `People (${pending})` : 'People' },
-    // The real server has one stage and one host.
-    ...(isDemo && (room.stages.length > 1 || can('settings')) ? [{ value: 'stages' as const, label: 'Stages' }] : []),
+    ...(room.stages.length > 1 || can('settings') ? [{ value: 'stages' as const, label: 'Stages' }] : []),
     ...(can('display') ? [{ value: 'screen' as const, label: 'Screen' }] : []),
     ...(isDemo && isHost ? [{ value: 'crew' as const, label: 'Crew' }] : []),
   ]
@@ -121,7 +120,7 @@ export function Console() {
           <strong className="num">{connectedCount(room)}/{activeParticipants(room).length}</strong>
           <span className="small muted">connected</span>
         </button>
-        {can('participants') && (
+        {can('participants') && (isDemo || !isTeamEvent(room)) && (
           <Button size="sm" className="console__lock" icon={room.locked ? 'lock' : 'unlock'} aria-pressed={room.locked} aria-label={room.locked ? 'Entries locked' : 'Entries open'} onClick={() => void send({ type: 'entries.lock', locked: !room.locked })}>
             {room.locked ? 'Locked' : 'Open entry'}
           </Button>
@@ -159,7 +158,7 @@ export function Console() {
       <JoinDialog open={dialog === 'qr'} onClose={() => setDialog(null)} />
       <QualifyDialog open={dialog === 'stage'} onClose={() => setDialog(null)} />
       <Dialog title="Finish the competition?" open={dialog === 'finish'} onClose={() => setDialog(null)}>
-        <p>The buzzer closes for good and final standings are shown to everyone. You can still correct scores afterwards, but you can’t play more questions.</p>
+        <p>The buzzer closes for good. You can still correct scores afterwards. The audience will see the final standings if score visibility is enabled.</p>
         <div className="dialog__foot">
           <Button onClick={() => setDialog(null)}>Keep playing</Button>
           <Button variant="danger" onClick={() => void send({ type: 'event.finish' }).then(() => setDialog(null))}>Finish and show results</Button>

@@ -111,7 +111,7 @@ export function JoinPage() {
                 </Field>
               )}
               {preview.participation === 'team' &&
-                (preview.selfSelectTeams ? (
+                (preview.selfSelectTeams && preview.teams.length > 0 ? (
                   <Field label="Team">
                     {(p) => (
                       <select {...p} className="select" value={teamId} onChange={(e) => setTeamId(e.target.value)}>
@@ -123,7 +123,7 @@ export function JoinPage() {
                     )}
                   </Field>
                 ) : (
-                  <p className="muted">This is a team event. Your host will put you in a team.</p>
+                  <p className="muted">{preview.selfSelectTeams ? 'Choose your team after joining.' : 'This is a team event. Your host will put you in a team.'}</p>
                 ))}
               <Button type="submit" variant="go" size="lg" block disabled={sending}>
                 {sending ? 'Joining…' : 'Join event'}

@@ -47,6 +47,8 @@ export interface Stage {
   advance: number
   /** Contestant ids allowed to play this stage; null = everyone. */
   eligible: string[] | null
+  teamPolicy?: TeamPolicy
+  captureWindowMs?: number
 }
 
 export type ParticipantStatus = 'pending' | 'active' | 'suspended' | 'removed'
@@ -72,9 +74,12 @@ export interface Team {
   selectedId: string | null
 }
 
-export type BuzzState = 'queued' | 'answering' | 'correct' | 'incorrect' | 'partial' | 'void' | 'skipped'
+export type BuzzState = 'queued' | 'answering' | 'correct' | 'incorrect' | 'partial' | 'void' | 'skipped' | 'pass'
 
 export interface Buzz {
+  id?: string
+  position?: number
+  contestantName?: string
   participantId: string
   contestantId: string
   /** Milliseconds after the buzzer opened, as observed by the server. */
@@ -84,8 +89,8 @@ export interface Buzz {
   points?: number
 }
 
-export type Phase = 'lobby' | 'ready' | 'armed' | 'answering' | 'resolved' | 'finished'
-export type Outcome = 'correct' | 'incorrect' | 'partial' | 'void' | 'unanswered'
+export type Phase = 'lobby' | 'ready' | 'armed' | 'capturing' | 'answering' | 'resolved' | 'finished'
+export type Outcome = 'correct' | 'incorrect' | 'partial' | 'void' | 'unanswered' | 'pass' | 'exhausted'
 
 export interface Round {
   /** The server's id for this opening of the buzzer. Sent back with every press. */
@@ -102,7 +107,7 @@ export interface Round {
 }
 
 export interface Timer {
-  kind: 'question' | 'answer'
+  kind: 'question' | 'answer' | 'capture'
   totalMs: number
   /** Set while running; null while held or expired. */
   endsAt: number | null
@@ -113,6 +118,8 @@ export interface Timer {
 export type ScoreAction = 'correct' | 'incorrect' | 'partial' | 'bonus' | 'penalty' | 'correction' | 'undo'
 
 export interface ScoreEntry {
+  participantId?: string | null
+  recordedBy?: string | null
   id: string
   seq: number
   contestantId: string
@@ -220,6 +227,10 @@ export interface Room {
   scores: ScoreEntry[]
   /** Ranked by the server, which does not send other roles the score history. */
   standings?: Standing[]
+  stageBoards?: Record<string, Standing[]>
+  myEligibility?: { blocked: string | null; position: number | null; selfSelectTeams: boolean }
+  eligibleCount?: number
+  previousAttempts?: { number: number; outcome: string; contestantId: string | null; participantId: string | null }[]
   /** How often this player has buzzed, when the log is not sent. */
   myBuzzes?: number
   log: LogEntry[]
@@ -243,7 +254,7 @@ export type Actor =
   | { kind: 'admin'; id: string; name: string }
   | { kind: 'system'; id: string; name: string }
 
-export type JudgeResult = 'correct' | 'incorrect' | 'partial' | 'void'
+export type JudgeResult = 'correct' | 'incorrect' | 'partial' | 'void' | 'pass'
 
 export type Command =
   | { type: 'join'; participantId: string; name: string; passcode?: string; teamId?: string | null; demo?: boolean }
@@ -253,6 +264,7 @@ export type Command =
   | { type: 'participant.status'; ids: string[]; status: ParticipantStatus }
   | { type: 'participant.rename'; id: string; name: string }
   | { type: 'participant.team'; ids: string[]; teamId: string | null }
+  | { type: 'team.select'; teamId: string }
   | { type: 'team.create'; name: string }
   | { type: 'team.rename'; id: string; name: string }
   | { type: 'team.remove'; id: string }
@@ -261,22 +273,25 @@ export type Command =
   | { type: 'event.start' }
   | { type: 'event.finish' }
   | { type: 'event.pause'; paused: boolean }
-  | { type: 'round.arm'; practice?: boolean }
+  | { type: 'round.arm'; practice?: boolean; stageId?: string }
   | { type: 'round.close'; roundId?: string }
   | { type: 'round.reopen'; roundId?: string }
   | { type: 'round.next'; roundId?: string }
   | { type: 'buzz'; roundId?: string; participantId: string; question: number; attempt: number }
-  | { type: 'judge'; roundId?: string; result: JudgeResult; participantId: string; question: number; attempt: number; points?: number }
-  | { type: 'score.adjust'; contestantId: string; delta: number; action: 'bonus' | 'penalty' | 'correction'; note: string }
+  | { type: 'judge'; roundId?: string; buzzId?: string; result: JudgeResult; participantId: string; question: number; attempt: number; points?: number }
+  | { type: 'score.adjust'; contestantId: string; delta: number; action: 'bonus' | 'penalty' | 'correction'; note: string; stageId?: string }
   | { type: 'score.undo'; entryId?: string }
-  | { type: 'timer.start'; seconds: number; kind: Timer['kind'] }
-  | { type: 'timer.toggle'; held?: boolean }
-  | { type: 'timer.add'; seconds: number }
+  | { type: 'timer.start'; seconds: number; kind: Timer['kind']; stageId?: string; roundId?: string; buzzId?: string }
+  | { type: 'timer.toggle'; held?: boolean; stageId?: string; roundId?: string; buzzId?: string }
+  | { type: 'timer.add'; seconds: number; stageId?: string; roundId?: string; buzzId?: string }
   | { type: 'timer.expire'; endsAt: number }
   | { type: 'stage.add'; name: string; mode: BuzzMode }
   | { type: 'stage.update'; id: string; patch: Partial<Pick<Stage, 'name' | 'mode' | 'questions' | 'scoring' | 'advance'>> }
   | { type: 'stage.remove'; id: string }
   | { type: 'stage.complete'; qualifiers: string[] | null }
+  | { type: 'stage.save'; stage: Stage }
+  | { type: 'stage.advance'; stageId: string; nextStageId: string; contestantIds: string[] }
+  | { type: 'stage.close'; stageId: string }
   | { type: 'display.set'; patch: Partial<DisplayState> }
   | { type: 'config.update'; patch: Partial<EventConfig> }
   | { type: 'organizer.invite'; organizer: Omit<Organizer, 'accepted'> }

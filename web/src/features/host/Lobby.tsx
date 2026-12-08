@@ -6,6 +6,8 @@ import { rejection } from '../../domain/messages'
 import { activeParticipants, isTeamEvent, MODE_LABEL } from '../../domain/selectors'
 import { service } from '../../services/hooks'
 import { useHost } from './context'
+import { StagesPanel } from './panels'
+import { isDemo } from '../../services/mode'
 import { JoinDialog } from './JoinInfo'
 import { PeopleTable, ReadinessLine, TeamsManager } from './People'
 
@@ -47,10 +49,13 @@ function RecoveryKey() {
 
 export function Lobby() {
   const { room, send, can, isHost, link } = useHost()
-  const [tab, setTab] = useState<'people' | 'teams'>('people')
+  const [tab, setTab] = useState<'people' | 'teams' | 'stages'>('people')
   const [full, setFull] = useState(false)
   const count = activeParticipants(room).length
   const team = isTeamEvent(room)
+  const eligible = room.eligibleCount ?? count
+  const tabs = [{ value: 'people' as const, label: 'People' }, ...(team ? [{ value: 'teams' as const, label: 'Teams' }] : []),
+    ...(!isDemo && can('settings') ? [{ value: 'stages' as const, label: 'Stages' }] : [])]
 
   return (
     <div className="lobby">
@@ -97,21 +102,19 @@ export function Lobby() {
       <section className="lobby__roster" aria-label="Participants">
         <div className="row row--between row--wrap">
           <ReadinessLine />
-          {team && (
-            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'people', label: 'People' }, { value: 'teams', label: 'Teams' }]} />
-          )}
+          {tabs.length > 1 && <Segmented label="View" value={tab} onChange={setTab} options={tabs} />}
         </div>
-        <div className="lobby__scroll">{tab === 'teams' && team ? <TeamsManager /> : <PeopleTable />}</div>
+        <div className="lobby__scroll">{tab === 'stages' ? <StagesPanel onStageEnd={() => {}} /> : tab === 'teams' && team ? <TeamsManager /> : <PeopleTable />}</div>
 
         {can('rounds') && (
           <footer className="lobby__foot">
-            <Button icon="hand" disabled={count === 0 || link !== 'online'} onClick={() => void send({ type: 'round.arm', practice: true })}>
+            <Button icon="hand" disabled={eligible === 0 || link !== 'online'} onClick={() => void send({ type: 'round.arm', practice: true, stageId: room.activeStageId })}>
               Practice round
             </Button>
             <span className="grow small muted">
-              {count === 0 ? 'Start unlocks when someone joins.' : 'A practice round checks every phone without scoring.'}
+              {count === 0 ? 'Start unlocks when someone joins.' : eligible === 0 ? 'Assign an eligible player before you start.' : 'A practice round checks phones without scoring.'}
             </span>
-            <Button variant="go" size="lg" icon="play" disabled={count === 0 || link !== 'online'} onClick={() => void send({ type: 'event.start' })}>
+            <Button variant="go" size="lg" icon="play" disabled={eligible === 0 || link !== 'online'} onClick={() => void send({ type: 'event.start' })}>
               Start competition
             </Button>
           </footer>

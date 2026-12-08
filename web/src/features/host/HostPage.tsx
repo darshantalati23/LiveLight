@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router'
 import { useToast } from '../../components/Toasts'
 import { buttonClass, Empty } from '../../components/ui'
 import { rejection } from '../../domain/messages'
+import { answeringBuzz } from '../../domain/selectors'
 import type { Actor, Command, Organizer, Permission } from '../../domain/types'
 import { Connecting, Missing, Shell, useTitle } from '../../app/Shell'
 import { service, useConnection } from '../../services/hooks'
@@ -26,6 +27,8 @@ export function HostRoom({ code, actor, organizer }: { code: string; actor: Acto
 
   const send = useCallback(
     async (command: Command) => {
+      if (room && (command.type === 'timer.start' || command.type === 'timer.toggle' || command.type === 'timer.add'))
+        command = { ...command, stageId: room.activeStageId, roundId: room.round.id, buzzId: answeringBuzz(room)?.id }
       // A double click or a repeated key must not send the same command twice.
       const signature = JSON.stringify(command)
       if (inFlight.current.has(signature)) return false
@@ -43,7 +46,7 @@ export function HostRoom({ code, actor, organizer }: { code: string; actor: Acto
         setBusy(inFlight.current.size > 0)
       }
     },
-    [transmit, toast],
+    [room, transmit, toast],
   )
 
   const value = useMemo(

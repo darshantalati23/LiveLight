@@ -39,7 +39,7 @@ const BLANK: Draft = {
   questions: 10,
 }
 
-// Separate drafts: the demonstration offers teams and modes the real server does not.
+// Each build keeps its own draft.
 const DRAFT_KEY = isDemo ? 'livelight:draft' : 'livelight:live-draft'
 
 function initialDraft(from: string | null): Draft {
@@ -87,6 +87,7 @@ export function CreatePage() {
   const [nameError, setNameError] = useState('')
   const [failure, setFailure] = useState<Failure | null>(null)
   const [sending, setSending] = useState(false)
+  const [advance, setAdvance] = useState(0)
   const nameRef = useRef<HTMLInputElement>(null)
   useTitle('Create a competition')
 
@@ -114,9 +115,9 @@ export function CreatePage() {
     }
     setSending(true)
     setFailure(null)
-    const stageDrafts: StageDraft[] = [{ name: effective.stages.length ? 'Round 1' : 'Main round', mode: effective.mode, questions: effective.questions, advance: 0 }, ...effective.stages]
+    const stageDrafts: StageDraft[] = [{ name: effective.stages.length ? 'Round 1' : 'Main round', mode: effective.mode, questions: effective.questions, advance: advanced ? advance : 0 }, ...effective.stages]
     const result = await service.createEvent({
-      config: { ...effective.config, name: config.name.trim(), capacity: Math.max(2, effective.config.capacity || DEFAULT_CONFIG.capacity) },
+      config: { ...effective.config, lateJoin: (isDemo || !team) && effective.config.lateJoin, name: config.name.trim(), capacity: Math.max(2, effective.config.capacity || DEFAULT_CONFIG.capacity) },
       stages: stageDrafts.map((s, i) => makeStage(`st${i + 1}`, s.name.trim() || `Stage ${i + 1}`, { ...s, questions: Math.max(1, s.questions || 10), scoring: effective.scoring })),
       teamNames: teamNames.length >= 2 ? teamNames : BLANK.teams.split(', '),
       hostName: 'Host',
@@ -133,7 +134,7 @@ export function CreatePage() {
     ['Points', `${signed(effective.scoring.correct)} correct, ${effective.scoring.incorrect ? `${signed(effective.scoring.incorrect)} wrong` : 'no penalty'}`],
     ['Timers', [effective.config.questionSeconds && `${effective.config.questionSeconds} s to buzz`, effective.config.answerSeconds && `${effective.config.answerSeconds} s to answer`].filter(Boolean).join(', ') || 'Off'],
     ['Entry', [effective.config.passcode ? 'Passcode' : 'Code only', effective.config.requireApproval && 'approval', effective.config.lateJoin ? 'late joining' : 'no late joining'].filter(Boolean).join(', ')],
-    ...(isDemo ? [['Stages', String(1 + effective.stages.length)] as [string, string]] : []),
+    ['Stages', String(1 + effective.stages.length)],
   ]
 
   return (
@@ -174,7 +175,7 @@ export function CreatePage() {
               />
             )}
           </Field>
-          {isDemo && (
+          {(
             <div className="field">
               <span className="field__label">Who competes</span>
               <div>
@@ -212,7 +213,7 @@ export function CreatePage() {
           {advanced && (
             <div>
               <Group title="Competition" summary={`${MODE_LABEL[draft.mode]}, ${draft.questions} questions`}>
-                {isDemo && <Field label="Buzzer mode" hint={{ classic: 'First accepted press answers. Everyone else is locked out.', ranked: 'Presses are queued in server order, so a miss passes to the next.', rebound: 'After a wrong answer you reopen to those who haven’t tried.' }[draft.mode]}>
+                <Field label="Buzzer mode" hint={{ classic: 'First accepted press answers. Everyone else is locked out.', ranked: 'Presses are queued in server order, so a miss passes to the next.', rebound: 'After a wrong answer you reopen to those who haven’t tried.' }[draft.mode]}>
                   {(p) => (
                     <select {...p} className="select" value={draft.mode} onChange={(e) => set({ mode: e.target.value as BuzzMode })}>
                       {Object.entries(MODE_LABEL).map(([value, label]) => (
@@ -220,12 +221,12 @@ export function CreatePage() {
                       ))}
                     </select>
                   )}
-                </Field>}
+                </Field>
                 <Field label="Planned questions">{(p) => <NumberInput {...p} value={draft.questions} min={1} max={100} onChange={(questions) => set({ questions })} />}</Field>
                 <Field label="Participant capacity">{(p) => <NumberInput {...p} value={config.capacity} min={2} max={service.maxCapacity()} onChange={(capacity) => setConfig({ capacity })} />}</Field>
                 {draft.mode === 'ranked' && (
                   <Field label="Capture window (seconds)" hint="How long after the first press others are still recorded.">
-                    {(p) => <NumberInput {...p} value={config.captureWindowMs / 1000} min={1} max={15} onChange={(n) => setConfig({ captureWindowMs: n * 1000 })} />}
+                    {(p) => <NumberInput {...p} value={config.captureWindowMs / 1000} min={0.1} max={isDemo ? 15 : 5} step={0.05} onChange={(n) => setConfig({ captureWindowMs: Math.round(n * 1000) })} />}
                   </Field>
                 )}
               </Group>
@@ -261,7 +262,7 @@ export function CreatePage() {
               <Group title="Entry and privacy" summary={config.passcode ? 'Passcode set' : 'Open to anyone with the code'}>
                 <Field label="Room passcode" hint="Optional. Leave blank for none.">{(p) => <input {...p} className="input" value={config.passcode} maxLength={24} autoComplete="off" onChange={(e) => setConfig({ passcode: e.target.value })} />}</Field>
                 <Check label="Approve each person before they join" checked={config.requireApproval} onChange={(requireApproval) => setConfig({ requireApproval })} />
-                <Check label="Allow joining after the start" checked={config.lateJoin} onChange={(lateJoin) => setConfig({ lateJoin })} />
+                {(isDemo || !team) && <Check label="Allow joining after the start" checked={config.lateJoin} onChange={(lateJoin) => setConfig({ lateJoin })} />}
               </Group>
 
               <Group title="Scoreboard and audience" summary={config.spectators ? 'Spectators allowed' : 'No spectators'}>
@@ -277,7 +278,10 @@ export function CreatePage() {
                 <Check label="Allow a read-only spectator view" checked={config.spectators} onChange={(spectators) => setConfig({ spectators })} />
               </Group>
 
-              {isDemo && <Group title="More stages" summary={draft.stages.length ? `${draft.stages.length} after the first` : 'Single stage'}>
+              <Group title="More stages" summary={draft.stages.length ? `${draft.stages.length} after the first` : 'Single stage'}>
+                {draft.stages.length > 0 && <Field label="Suggested qualifiers from the first stage" hint="0 suggests everyone. Confirm the final list during the event.">
+                  {(p) => <NumberInput {...p} value={advance} min={0} max={500} onChange={setAdvance} />}
+                </Field>}
                 {draft.stages.map((s, i) => (
                   <fieldset key={i} className="create__stage">
                     <legend>Stage {i + 2}</legend>
@@ -295,7 +299,7 @@ export function CreatePage() {
                     Add stage
                   </Button>
                 </div>
-              </Group>}
+              </Group>
               {isDemo && <p className="small muted create__note">Co-hosts and moderators are invited from the host screen once the room exists.</p>}
             </div>
           )}

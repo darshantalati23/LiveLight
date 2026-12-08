@@ -86,7 +86,7 @@ function state({ room, participantId, link, pending, rejection }: ViewInput): St
     return part('Waiting for approval', 'Your host lets people in one by one. This screen updates itself.', 'hold', 'idle', 'Wait')
   if (me.status === 'suspended')
     return part('Buzzer paused for you', 'The host has suspended your entry. Ask them to restore it.', 'stop', 'locked', 'Locked')
-  if (phase === 'finished') return part('That’s the finish', 'Thanks for playing. Final standings are below.', 'ink', 'idle', 'Done')
+  if (phase === 'finished') return part('That’s the finish', scoresHidden(room) ? 'Thanks for playing.' : 'Thanks for playing. Final standings are below.', 'ink', 'idle', 'Done')
   if (room.paused) return part('Paused', 'The host has paused the event.', 'hold', 'locked', 'Paused')
 
   const mine = contestantIdOf(room, me)
@@ -103,7 +103,7 @@ function state({ room, participantId, link, pending, rejection }: ViewInput): St
       case 'answering':
         return who
           ? part('Your team is answering', `${who} buzzed for you.`, 'hold', 'locked', 'Team in')
-          : part('You’re in. Answer now', 'The server accepted your buzz first.', 'hold', 'mine', 'You')
+          : part('You’re in. Answer now', (own.position ?? 1) === 1 ? 'The server accepted your buzz first.' : 'It’s your turn in the queue.', 'hold', 'mine', 'You')
       case 'queued': {
         const position = round.buzzes.indexOf(own) + 1
         return part(`You’re ${ordinal(position)} in line`, 'You get a turn if the answers before you miss.', 'hold', 'mine', `#${position}`)
@@ -118,13 +118,21 @@ function state({ room, participantId, link, pending, rejection }: ViewInput): St
       case 'void':
         if (phase !== 'armed') return part('Attempt voided', 'The host cancelled it. No points changed.', 'hold', 'idle', 'Voided')
         break
+      case 'pass':
+        return part('Passed', 'Your opportunity has ended.', 'hold', 'locked', 'Wait')
       case 'skipped':
         return part('Not needed', 'The question was settled before your turn.', 'off', 'idle', 'Wait')
     }
   }
 
+  const position = room.myEligibility?.position
+  if (position && phase === 'capturing')
+    return part(`You’re ${ordinal(position)} in line`, 'The server is still collecting buzzes.', 'hold', 'locked', `#${position}`)
+  if (position && phase === 'answering' && position > (featuredBuzz(room)?.position ?? 0))
+    return part(`You’re ${ordinal(position)} in line`, 'Wait for your possible answer opportunity.', 'hold', 'locked', `#${position}`)
+
   if (rejection && rejection.openedAt === round.openedAt && RETRY.includes(rejection.code)) {
-    if (phase === 'armed') return part('Press again', 'Your last press didn’t get through. The buzzer is still open.', 'go', 'live', 'Buzz')
+    if (phase === 'armed' || phase === 'capturing') return part('Press again', 'Your last press didn’t get through. The buzzer is still open.', 'go', 'live', 'Buzz')
   } else if (rejection && rejection.openedAt === round.openedAt && phase !== 'resolved') {
     const winner = rejection.code === 'BEATEN' ? featuredBuzz(room) : undefined
     return part(
@@ -140,20 +148,22 @@ function state({ room, participantId, link, pending, rejection }: ViewInput): St
 
   if (phase === 'answering' && featured) {
     const { name, team } = buzzLabel(room, featured)
-    return part(`${team ?? name} buzzed first`, team ? `${name} is answering.` : 'They’re answering now.', 'stop', 'locked', 'Locked')
+    return part((featured.position ?? 1) > 1 ? `${team ?? name} is next` : `${team ?? name} buzzed first`, team ? `${name} is answering.` : 'They’re answering now.', 'stop', 'locked', 'Locked')
   }
 
+  if (activeStage(room).status === 'completed') return part('Stage complete', 'Wait for the host to announce the next stage.', 'off', 'idle', 'Wait')
   if (phase === 'resolved') {
     if (featured && (round.outcome === 'correct' || round.outcome === 'partial'))
-      return part(`${contestantName(room, featured.contestantId)} scored`, 'Wait for the next question.', 'off', 'idle', 'Wait')
+      return part(`${featured.contestantName ?? contestantName(room, featured.contestantId)} scored`, 'Wait for the next question.', 'off', 'idle', 'Wait')
     return part('Round closed', 'Wait for the host. The question may reopen.', 'off', 'idle', 'Wait')
   }
 
   const why = ineligibility(room, me.id)
-  if (why && (phase === 'armed' || phase === 'ready'))
-    return part('You can’t buzz', ineligibilityReason(room, me.id, why), 'stop', 'locked', 'Locked')
+  const blocked = room.myEligibility ? room.myEligibility.blocked : why && ineligibilityReason(room, me.id, why)
+  if (blocked && (phase === 'armed' || phase === 'capturing' || phase === 'ready' || phase === 'lobby'))
+    return part('You can’t buzz', blocked, 'stop', 'locked', 'Locked')
 
-  if (phase === 'armed')
+  if (phase === 'armed' || phase === 'capturing')
     return part(
       'Buzz now',
       round.attempt > 1 ? 'The question has reopened. This is a fresh chance.' : round.practice ? 'Practice press. No points.' : 'The buzzer is open.',
@@ -192,7 +202,7 @@ export function participantView(input: ViewInput): ParticipantView {
         ? 'Waiting room'
         : room.phase === 'finished'
           ? 'Final'
-          : `${room.stages.length > 1 ? `${activeStage(room).name} · ` : ''}Question ${room.round.question}${room.round.attempt > 1 ? ` · attempt ${room.round.attempt}` : ''}`,
+          : `${activeStage(room).name !== 'Main round' ? `${activeStage(room).name} · ` : ''}Question ${room.round.question}${room.round.attempt > 1 ? ` · attempt ${room.round.attempt}` : ''}`,
     progress: timed ? timerRemaining(room, now) / room.timer!.totalMs : 1,
     score: hidden || !mine ? null : mine.score,
     rank: hidden || !mine || !anyPoints(room) ? null : `${mine.tied ? 'Joint ' : ''}${ordinal(mine.rank)}`,

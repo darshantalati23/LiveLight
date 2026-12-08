@@ -32,7 +32,8 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: object): 
 export const liveService: CompetitionService = {
   maxCapacity: () => 500,
 
-  async createEvent({ config, stages: [stage] }) {
+  async createEvent({ config, stages, teamNames }) {
+    const [stage] = stages
     const result = await request<{ code: string; recoveryKey: string }>('POST', '/rooms', {
       name: config.name,
       capacity: config.capacity,
@@ -45,6 +46,13 @@ export const liveService: CompetitionService = {
       answerSeconds: config.answerSeconds,
       questions: stage.questions,
       scoring: stage.scoring,
+      participation: config.participation,
+      selfSelectTeams: config.selfSelectTeams,
+      teamNames: config.participation === 'team' ? teamNames : [],
+      stages: stages.map((s) => ({
+        name: s.name, mode: s.mode, scoring: s.scoring, questions: s.questions, qualifyCount: s.advance,
+        teamPolicy: s.teamPolicy ?? config.teamPolicy, captureMs: s.captureWindowMs ?? config.captureWindowMs,
+      })),
     })
     if (!result.ok) return result
     remember(result.data.code, { recoveryKey: result.data.recoveryKey, passcode: config.passcode })
@@ -52,8 +60,9 @@ export const liveService: CompetitionService = {
   },
 
   async preview(code) {
-    const result = await request<Pick<RoomPreview, 'code' | 'name' | 'needsPasscode' | 'spectators' | 'entriesOpen' | 'finished' | 'joined'>>('GET', `/rooms/${normaliseCode(code)}`)
-    return result.ok ? { ok: true, preview: { ...result.data, participation: 'individual', teams: [], selfSelectTeams: false } } : result
+    const result = await request<Omit<RoomPreview, 'teams'>>('GET', `/rooms/${normaliseCode(code)}`)
+    // Team selection follows authenticated join so the server can enforce room policy.
+    return result.ok ? { ok: true, preview: { ...result.data, teams: [] } } : result
   },
 
   join: (code, { name, passcode }) => request('POST', `/rooms/${code}/participants`, { name, passcode }),

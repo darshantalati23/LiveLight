@@ -15,7 +15,9 @@ import {
   signed,
   standings,
 } from '../../domain/selectors'
-import type { BuzzMode, OrganizerRole, Permission } from '../../domain/types'
+import type { BuzzMode, OrganizerRole, Permission, Stage, TeamPolicy } from '../../domain/types'
+import { makeStage } from '../../domain/engine'
+import { isDemo } from '../../services/mode'
 import { useNow } from '../../services/hooks'
 import { DisplayScreen, SCENES } from '../display/DisplayScreen'
 import { useHost } from './context'
@@ -54,13 +56,14 @@ function AdjustDialog({ open, onClose }: { open: boolean; onClose: () => void })
   // Kept as text so a half-typed "-" isn't replaced with zero.
   const [text, setText] = useState('5')
   const [note, setNote] = useState('')
-  const ids = contestantIds(room)
-  const target = contestantId || ids[0] || ''
+  const stage = activeStage(room)
+  const ids = stage.eligible ?? (room.stageBoards?.[stage.id]?.map((r) => r.contestantId) ?? contestantIds(room))
+  const target = ids.includes(contestantId) ? contestantId : ids[0] || ''
   const points = Math.trunc(Number(text)) || 0
   const delta = kind === 'penalty' ? -Math.abs(points) : kind === 'bonus' ? Math.abs(points) : points
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (await send({ type: 'score.adjust', contestantId: target, delta, action: kind, note })) {
+    if (await send({ type: 'score.adjust', stageId: stage.id, contestantId: target, delta, action: kind, note })) {
       setNote('')
       onClose()
     }
@@ -98,7 +101,7 @@ function AdjustDialog({ open, onClose }: { open: boolean; onClose: () => void })
 }
 
 export function ScoreHistory({ limit }: { limit?: number }) {
-  const { room } = useHost()
+  const { room, send, can } = useHost()
   const reversed = reversedIds(room.scores)
   const rows = [...room.scores].reverse().slice(0, limit)
   if (!rows.length) return <p className="small muted">No points have changed yet.</p>
@@ -111,14 +114,18 @@ export function ScoreHistory({ limit }: { limit?: number }) {
             <th>What</th>
             <th className="r">Points</th>
             <th>By</th>
+            {!isDemo && can('correct') && <th scope="col">Correction</th>}
           </tr>
         </thead>
         <tbody>
           {rows.map((e) => (
             <tr key={e.id}>
-              <td>{contestantName(room, e.contestantId)}</td>
               <td>
-                Q{e.question} · {e.action}
+                {contestantName(room, e.contestantId)}
+                {isTeamEvent(room) && e.participantId && <div className="small muted">{room.participants.find((p) => p.id === e.participantId)?.name}</div>}
+              </td>
+              <td>
+                {room.stages.length > 1 && `${room.stages.find((s) => s.id === e.stageId)?.name ?? ''} · `}Q{e.question} · {e.action}
                 {reversed.has(e.id) && <span className="tag"> reversed</span>}
                 {e.note && <div className="muted">{e.note}</div>}
               </td>
@@ -127,6 +134,7 @@ export function ScoreHistory({ limit }: { limit?: number }) {
                 {e.by}
                 <div className="num">{timeOfDay(e.at)}</div>
               </td>
+              {!isDemo && can('correct') && <td>{!e.reverses && !reversed.has(e.id) && <Button size="sm" onClick={() => void send({ type: 'score.undo', entryId: e.id })}>Undo</Button>}</td>}
             </tr>
           ))}
         </tbody>
@@ -138,9 +146,10 @@ export function ScoreHistory({ limit }: { limit?: number }) {
 export function ScoresPanel() {
   const { room, send, can } = useHost()
   const [scope, setScope] = useState<'all' | 'stage'>('all')
+  const [selectedStage, setSelectedStage] = useState('')
   const [adjusting, setAdjusting] = useState(false)
   const stage = activeStage(room)
-  const rows = standings(room, scope === 'stage' ? { stageId: stage.id } : {})
+  const rows = standings(room, scope === 'stage' ? { stageId: selectedStage || stage.id } : {})
   const undoable = lastUndoable(room)
   const recent = [...room.log].reverse().slice(0, 5)
   return (
@@ -148,6 +157,11 @@ export function ScoresPanel() {
       {room.stages.length > 1 && (
         <Segmented label="Standings scope" value={scope} onChange={setScope} options={[{ value: 'all', label: 'Overall' }, { value: 'stage', label: 'This stage' }]} />
       )}
+      {scope === 'stage' && !isDemo && <select className="select select--sm" aria-label="Standings stage"
+        value={selectedStage} onChange={(event) => setSelectedStage(event.target.value)}>
+        <option value="">Current stage</option>
+        {room.stages.filter((s) => s.status === 'completed' && s.id !== stage.id).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+      </select>}
       {rows.length ? (
         <StandingsList rows={rows} cut={stage.advance || undefined} unit={isTeamEvent(room) ? 'team' : undefined} />
       ) : (
@@ -184,16 +198,28 @@ export function ScoresPanel() {
 }
 
 export function QualifyDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { room, send } = useHost()
+  const { room, send, busy } = useHost()
   const stage = activeStage(room)
   const next = room.stages.find((s) => s.status === 'upcoming')
-  const rows = standings(room, { stageId: stage.id })
-  const suggested = () => (stage.advance ? rows.filter((r) => r.rank <= stage.advance) : rows).map((r) => r.contestantId)
+  const available = new Set(room.participants.filter((p) => p.status === 'active' || p.status === 'suspended')
+    .map((p) => isTeamEvent(room) ? p.teamId : p.id))
+  const rows = standings(room, { stageId: stage.id }).filter((r) => isDemo || available.has(r.contestantId))
+  const cutoff = stage.advance ? rows[stage.advance - 1]?.score : undefined
+  const suggested = () => rows.filter((r) => cutoff === undefined || r.score >= cutoff).map((r) => r.contestantId)
   const [chosen, setChosen] = useState<string[] | null>(null)
   const picked = chosen ?? suggested()
   const close = () => {
     setChosen(null)
     onClose()
+  }
+  const advance = async () => {
+    if (!next) return
+    if (isDemo) {
+      if (await send({ type: 'stage.complete', qualifiers: picked.length === rows.length ? null : picked })) close()
+    } else {
+      if (stage.status !== 'completed' && !await send({ type: 'stage.close', stageId: stage.id })) return
+      if (await send({ type: 'stage.advance', stageId: stage.id, nextStageId: next.id, contestantIds: picked })) close()
+    }
   }
   return (
     <Dialog title={next ? `Who goes to ${next.name}?` : 'No further stages'} open={open} onClose={close}>
@@ -216,8 +242,8 @@ export function QualifyDialog({ open, onClose }: { open: boolean; onClose: () =>
             <Button onClick={close}>Not yet</Button>
             <Button
               variant="go"
-              disabled={!picked.length}
-              onClick={() => void send({ type: 'stage.complete', qualifiers: picked.length === rows.length ? null : picked }).then((ok) => ok && close())}
+              disabled={!picked.length || busy}
+              onClick={() => void advance()}
             >
               Advance {picked.length} and start {next.name}
             </Button>
@@ -226,6 +252,42 @@ export function QualifyDialog({ open, onClose }: { open: boolean; onClose: () =>
       )}
     </Dialog>
   )
+}
+
+function LiveStageForm({ stage, team }: { stage: Stage; team: boolean }) {
+  const { send, busy } = useHost()
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const fields = new FormData(form)
+    const value = (key: string) => String(fields.get(key) ?? '')
+    void send({ type: 'stage.save', stage: {
+      ...stage, name: value('name'), mode: value('mode') as BuzzMode, questions: Number(value('questions')),
+      teamPolicy: team ? value('policy') as TeamPolicy : 'any', captureWindowMs: Number(value('capture')),
+      scoring: { correct: Number(value('correct')), incorrect: Number(value('incorrect')), partial: Number(value('partial')) },
+      advance: Number(value('qualifiers')),
+    } }).then((ok) => { if (ok && !stage.id) form.reset() })
+  }
+  return <form className="stages__fields" onSubmit={submit}>
+    <label>Stage name<input className="input input--sm" name="name" defaultValue={stage.name} maxLength={60} required /></label>
+    <label>Mode<select className="select select--sm" name="mode" defaultValue={stage.mode}>
+      {Object.entries(MODE_LABEL).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+    </select></label>
+    {team && <label>Who may buzz<select className="select select--sm" name="policy" defaultValue={stage.teamPolicy ?? 'any'}>
+      <option value="any">Any member</option><option value="captain">Captain</option><option value="selected">Selected player</option>
+    </select></label>}
+    {([
+      ['Questions', 'questions', stage.questions, 1, 100],
+      ['Capture window (ms)', 'capture', stage.captureWindowMs ?? 750, 100, 5000],
+      ['Suggested qualifiers', 'qualifiers', stage.advance, 0, 500],
+      ['Correct points', 'correct', stage.scoring.correct, 0, 10000],
+      ['Wrong points', 'incorrect', stage.scoring.incorrect, -10000, 0],
+      ['Partial points', 'partial', stage.scoring.partial, 0, 10000],
+    ] as const).map(([label, key, value, min, max]) => <label key={key}>{label}
+      <input className="input input--sm num" name={key} type="number" defaultValue={value} min={min} max={max} required />
+    </label>)}
+    <Button type="submit" size="sm" disabled={busy}>{stage.id ? 'Save stage' : 'Add stage'}</Button>
+  </form>
 }
 
 /** Saves on blur or Enter, so a server round trip never fights the typist. */
@@ -251,6 +313,21 @@ export function StagesPanel({ onStageEnd }: { onStageEnd: () => void }) {
   const [name, setName] = useState('')
   const editable = can('settings')
   const words = { upcoming: 'Upcoming', active: 'Active', completed: 'Completed' }
+  if (!isDemo) return <div className="stack">
+    <ol className="stages">
+      {room.stages.map((s) => <li key={s.id} data-status={s.status}>
+        <details>
+          <summary><span className="grow">{s.name}</span><span className="tag">{words[s.status]}</span></summary>
+          {editable && s.status === 'upcoming' ? <LiveStageForm stage={s} team={isTeamEvent(room)} /> :
+            <p className="small muted">{MODE_LABEL[s.mode]} · {s.questions} planned · {signed(s.scoring.correct)} / {signed(s.scoring.incorrect)}</p>}
+        </details>
+      </li>)}
+    </ol>
+    {editable && room.startedAt && room.stages.some((s) => s.status === 'upcoming') &&
+      <Button disabled={room.paused || ['armed', 'capturing', 'answering'].includes(room.phase)}
+        onClick={onStageEnd}>{activeStage(room).status === 'completed' ? 'Choose qualifiers' : 'End this stage and choose qualifiers'}</Button>}
+    {editable && room.stages.length < 20 && <details><summary>New stage</summary><LiveStageForm stage={makeStage('', '')} team={isTeamEvent(room)} /></details>}
+  </div>
   return (
     <div className="stack">
       <ol className="stages">
