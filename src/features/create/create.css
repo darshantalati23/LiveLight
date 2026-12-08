@@ -1,0 +1,43 @@
+.create__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-5); }
+.create { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--s-7); align-items: start; }
+.create__group { border-bottom: 1px solid var(--rule); }
+.create__group:first-child { border-top: 1.5px solid var(--ink); }
+.create__group summary {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 52px;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 700;
+  list-style: none;
+}
+.create__group summary::-webkit-details-marker { display: none; }
+.create__group summary > span:first-child::before { content: '+'; display: inline-block; width: 1.3em; font-family: var(--font-code); }
+.create__group[open] summary > span:first-child::before { content: '−'; }
+.create__group summary .small { font-weight: 450; text-align: right; }
+.create__fields { display: grid; gap: var(--s-4); padding: var(--s-2) 0 var(--s-5) 1.3em; max-width: 440px; }
+.create__number { max-width: 140px; }
+.create__stage { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--s-2); border: 0; padding: 0; margin: 0; }
+.create__stage legend { font-size: var(--t-xs); color: var(--ink-3); }
+.create__note { margin-top: var(--s-3); }
+.create__summary {
+  position: sticky;
+  top: var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-4) 0;
+  border-top: 3px solid var(--ink);
+}
+.create__summary h2 { overflow-wrap: anywhere; }
+.create__summary dl { margin: 0; }
+.create__summary dl > div { display: grid; grid-template-columns: 72px 1fr; gap: var(--s-2); padding: var(--s-2) 0; border-bottom: 1px solid var(--rule); font-size: var(--t-s); }
+.create__summary dt { color: var(--ink-3); }
+.create__summary dd { margin: 0; font-weight: 600; }
+
+@media (max-width: 860px) {
+  .create { grid-template-columns: 1fr; gap: var(--s-5); }
+  .create__summary { position: static; }
+  .create__stage { grid-template-columns: 1fr; }
+}

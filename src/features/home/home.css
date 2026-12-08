@@ -1,0 +1,50 @@
+.home { max-width: 1180px; }
+.home__top { display: grid; grid-template-columns: minmax(0, 7fr) minmax(300px, 4fr); gap: var(--s-8); align-items: start; }
+.home h1 { font-size: clamp(2.2rem, 5.2vw, 4rem); font-stretch: 80%; font-weight: 850; line-height: 0.98; max-width: 13ch; }
+.home__lede { margin-top: var(--s-4); max-width: 46ch; font-size: var(--t-l); color: var(--ink-2); }
+.home__join { margin-top: var(--s-6); max-width: 480px; }
+.home__host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  max-width: 480px;
+  margin-top: var(--s-6);
+  padding: var(--s-4) 0;
+  border-top: 1.5px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
+}
+.home__host h2 { font-size: var(--t-l); }
+.home__returning { margin-top: var(--s-3); }
+
+.practice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding: var(--s-4);
+  border-radius: var(--r-3);
+  background: var(--desk);
+  color: var(--desk-ink);
+}
+.practice__text { text-align: center; min-height: 5.2em; }
+.practice__text h2 { font-stretch: 85%; font-size: var(--t-2xl); }
+.practice__text p { margin: var(--s-1) auto 0; max-width: 30ch; color: var(--desk-ink-2); font-size: var(--t-s); }
+.practice__stage { display: grid; place-items: center; padding: var(--s-2) 0 var(--s-4); }
+
+.home__how { margin-top: var(--s-8); }
+.home__how ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-6); margin-top: var(--s-4); }
+.home__how li .signal { margin-bottom: var(--s-3); }
+.home__how li p { margin-top: var(--s-1); max-width: 32ch; }
+.home__foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-3); margin-top: var(--s-7); padding-top: var(--s-4); border-top: 1px solid var(--rule); }
+
+@media (max-width: 860px) {
+  .home__top { grid-template-columns: 1fr; gap: var(--s-7); }
+  .home__how ol { grid-template-columns: 1fr; gap: var(--s-5); }
+}
+@media (max-width: 480px) {
+  .home { padding-top: var(--s-4); }
+  .home__lede { font-size: var(--t-m); margin-top: var(--s-3); }
+  .home__join { margin-top: var(--s-4); }
+  .home__host { margin-top: var(--s-5); }
+}

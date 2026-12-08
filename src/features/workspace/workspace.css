@@ -1,0 +1,48 @@
+.workspace__account { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin: var(--s-4) 0 var(--s-5); padding-bottom: var(--s-4); border-bottom: 1px solid var(--rule); }
+.workspace__account p { flex: 1; min-width: 240px; max-width: 60ch; }
+.workspace__table td { padding-block: var(--s-3); }
+.workspace__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-1); }
+.workspace__template { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) 0; border-bottom: 1px solid var(--rule); }
+
+.report > h1 { margin: var(--s-1) 0 var(--s-2); }
+.report__headline { font-size: var(--t-xl); margin: var(--s-3) 0 var(--s-5); max-width: 40ch; }
+.report__tools { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s-2); padding: var(--s-3) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.report__tools label { display: flex; flex-direction: column; font-size: var(--t-xs); font-weight: 650; }
+.report__tools select { min-width: 150px; }
+.report__table td { font-size: var(--t-m); }
+.report__facts { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-6); margin: var(--s-4) 0 0; }
+.report__facts dt { font-size: var(--t-xs); color: var(--ink-3); }
+.report__facts dd { margin: 0; font-size: var(--t-xl); font-weight: 800; font-stretch: 80%; }
+.report__scroll { max-height: 320px; overflow: auto; }
+.report__two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-6); }
+.report__two h2 { font-size: var(--t-l); margin-bottom: var(--s-2); }
+
+.chart { position: relative; background: var(--paper-raised); border: 1px solid var(--rule); border-radius: var(--r-2); padding: var(--s-3) 0 0; margin-bottom: var(--s-3); overflow: hidden; }
+.chart svg { display: block; touch-action: pan-y; }
+.chart text { font-size: 11px; fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+.chart text.chart__end { fill: var(--ink); font-weight: 650; }
+.chart__legend { display: flex; flex-wrap: wrap; gap: var(--s-4); padding: 0 var(--s-4) var(--s-2); font-size: var(--t-s); }
+.chart__legend li, .chart__tip span { display: flex; align-items: center; gap: 6px; }
+.chart__legend i, .chart__tip i { width: 14px; height: 3px; border-radius: 2px; flex: none; }
+.chart__tip { position: absolute; top: 40px; min-width: 150px; display: flex; flex-direction: column; gap: 2px; padding: var(--s-2) var(--s-3); border: 1.5px solid var(--ink); border-radius: var(--r-2); background: var(--paper-raised); font-size: var(--t-s); pointer-events: none; }
+.chart__tip b { margin-left: auto; padding-left: var(--s-3); }
+
+.replay__banner { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); padding: var(--s-2) var(--s-3); margin-bottom: var(--s-4); border: 2px solid var(--ink); border-radius: var(--r-2); background: repeating-linear-gradient(135deg, var(--paper-sunk) 0 12px, var(--paper-raised) 12px 24px); }
+.replay__controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-4) 0; }
+.replay__controls input { flex: 1; min-width: 180px; accent-color: var(--ink); height: 32px; }
+.replay__grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-7); }
+.replay__event { font-size: var(--t-2xl); font-weight: 800; font-stretch: 85%; line-height: 1.1; margin: var(--s-1) 0; }
+.replay__heading { font-size: var(--t-l); margin: var(--s-5) 0 var(--s-2); }
+.replay__grid section:last-child .replay__heading { margin-top: 0; }
+.replay__log { max-height: 520px; overflow: auto; border-top: 1.5px solid var(--ink); }
+.replay__log button { display: grid; grid-template-columns: 56px 1fr; gap: var(--s-2); width: 100%; padding: 6px var(--s-2); border: 0; border-bottom: 1px solid var(--rule); background: none; text-align: left; font-size: var(--t-s); }
+.replay__log button[aria-current='step'] { background: var(--ink); color: var(--paper); }
+.replay__log button[aria-current='step'] .muted { color: var(--rule); }
+
+@media (max-width: 760px) {
+  .report__two, .replay__grid { grid-template-columns: 1fr; }
+}
+@media print {
+  .topbar, .no-print { display: none; }
+  .report .section { break-inside: avoid; }
+}
