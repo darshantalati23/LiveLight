@@ -244,6 +244,11 @@ export function apply(source: Room, cmd: Command, actor: Actor, now: number): Co
   }
 
   switch (cmd.type) {
+    case 'team.select':
+    case 'stage.save':
+    case 'stage.advance':
+    case 'stage.close':
+      return fail('NOT_ALLOWED_NOW')
     case 'join': {
       const existing = participantById(room, cmd.participantId)
       if (existing) {
@@ -523,7 +528,7 @@ export function apply(source: Room, cmd: Command, actor: Actor, now: number): Co
       const stage = activeStage(room)
       const name = contestantName(room, target.contestantId)
       const points =
-        cmd.result === 'void' ? 0 : (cmd.points ?? stage.scoring[cmd.result])
+        cmd.result === 'void' || cmd.result === 'pass' ? 0 : (cmd.points ?? stage.scoring[cmd.result])
       target.state = cmd.result
       target.judgedBy = actor.name
       target.points = room.round.practice ? 0 : points
@@ -562,6 +567,7 @@ export function apply(source: Room, cmd: Command, actor: Actor, now: number): Co
     }
 
     case 'timer.start': {
+      if (cmd.kind === 'capture') return fail('NOT_ALLOWED_NOW')
       startTimer(cmd.kind, cmd.seconds)
       return done()
     }

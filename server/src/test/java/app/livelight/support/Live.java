@@ -27,6 +27,7 @@ public class Live implements WebSocket.Listener {
     private final Map<String, CompletableFuture<Ack>> acks = new ConcurrentHashMap<>();
     private final CompletableFuture<Integer> closed = new CompletableFuture<>();
     private JsonNode snapshot;
+    private long snapshotVersion;
     private String problem;
 
     Live(String room, WebSocket.Builder builder, URI uri, String origin, String cookies) {
@@ -93,6 +94,10 @@ public class Live implements WebSocket.Listener {
         return until(s -> s.at("/game/phase").asString("").equals(phase));
     }
 
+    public JsonNode untilVersion(long version) {
+        return until(s -> snapshotVersion >= version);
+    }
+
     public String attemptId() {
         return first().at("/game/round/id").asString(null);
     }
@@ -123,7 +128,10 @@ public class Live implements WebSocket.Listener {
                 case "ack" -> acks.get(message.path("commandId").asString("")).complete(new Ack(
                         message.path("status").asString("").equals("accepted"), message.path("code").asString(""),
                         message.path("duplicate").booleanValue(), message.path("roomVersion").longValue()));
-                case "event" -> snapshot = message.path("payload");
+                case "event" -> {
+                    snapshot = message.path("payload");
+                    snapshotVersion = message.path("version").longValue();
+                }
                 case "error" -> problem = message.path("code").asString("");
                 default -> { }
             }

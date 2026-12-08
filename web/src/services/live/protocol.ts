@@ -1,6 +1,12 @@
 /** Messages as the server defines them. See docs/ws-protocol.md and server live/Views.java. */
 import { DEFAULT_CONFIG, makeStage } from '../../domain/engine'
-import type { Command, DisplayState, LeaderboardVisibility, LogEntry, LogKind, Participant, ParticipantStatus, Phase, RejectionCode, Room, Round, ScoreAction, ScoringRules, Timer } from '../../domain/types'
+import type { Buzz, Command, DisplayState, LeaderboardVisibility, LogEntry, LogKind, Participant, ParticipantStatus, Phase, RejectionCode, Room, Round, ScoreEntry, ScoringRules, Stage, Team, Timer } from '../../domain/types'
+
+type WireStanding = { participantId: string; name: string; score: number; rank: number; tied: boolean }
+type WireBuzz = { id: string; participantId: string; name: string; contestantId: string; contestantName: string; position: number; offsetMs: number; state: Buzz['state']; points: number | null }
+type WireStage = Omit<Stage, 'status' | 'scoring' | 'advance' | 'eligible' | 'captureWindowMs'> & {
+  status: Uppercase<Stage['status']>; pointsCorrect: number; pointsIncorrect: number; pointsPartial: number; captureMs: number; qualifyCount: number
+}
 
 interface WireGame {
   code: string
@@ -13,6 +19,10 @@ interface WireGame {
   leaderboard: LeaderboardVisibility
   stageName: string
   questions: number
+  participation?: Room['config']['participation']
+  stageId?: string
+  mode?: Stage['mode']
+  stageStatus?: Stage['status']
   round: {
     id: string | null
     question: number
@@ -21,12 +31,13 @@ interface WireGame {
     outcome: Round['outcome']
     openedAt: number | null
     excluded: string[]
-    buzz: { participantId: string; name: string; offsetMs: number; state: 'answering' | 'correct' | 'incorrect' | 'partial' | 'void'; points: number | null } | null
+    buzz: WireBuzz | null
   }
   timer: { kind: Timer['kind']; totalMs: number; remainingMs: number; endsAt: number | null } | null
   display: DisplayState
   /** Null while scores are hidden from this role. */
-  standings: { participantId: string; name: string; score: number; rank: number; tied: boolean }[] | null
+  standings: WireStanding[] | null
+  stageStandings?: WireStanding[] | null
   createdAt: number
   startedAt: number | null
   finishedAt: number | null
@@ -40,12 +51,13 @@ interface WirePerson {
   status?: ParticipantStatus
   ready?: boolean
   joinedAt?: number
+  teamId?: string | null
 }
 
 /** The host, player and public views share `game`; the other parts depend on the role. */
 export interface WireView {
   game: WireGame
-  me?: { id: string; name: string; status: ParticipantStatus; ready: boolean }
+  me?: { id: string; name: string; status: ParticipantStatus; ready: boolean; teamId?: string | null; teamName?: string | null; buzzBlocked?: string | null; queuePosition?: number | null; selfSelectTeams?: boolean }
   buzzes?: number
   people?: WirePerson[]
   settings?: {
@@ -58,8 +70,15 @@ export interface WireView {
     answerSeconds: number
     scoring: ScoringRules
   }
-  scores?: { id: string; seq: number; participantId: string; question: number; delta: number; action: ScoreAction; note: string; at: number; reverses: string | null }[]
-  log?: { seq: number; at: number; kind: LogKind; data: { text: string; by: string; question: number; attempt: number; phase: Phase; practice: boolean; participantId: string | null; result: LogEntry['result'] | null } }[]
+  scores?: (Omit<ScoreEntry, 'by' | 'contestantId' | 'stageId'> & { contestantId?: string; stageId?: string })[]
+  log?: { seq: number; at: number; kind: LogKind; data: { text: string; by: string; question: number; attempt: number; phase: Phase; practice: boolean; participantId: string | null; result: LogEntry['result'] | null; stageId?: string } }[]
+  teams?: (Pick<Team, 'id' | 'name'> & Partial<Team>)[]
+  stages?: WireStage[]
+  stageBoards?: Record<string, WireStanding[]>
+  queue?: WireBuzz[]
+  previous?: Room['previousAttempts']
+  eligibleCount?: number
+  selfSelectTeams?: boolean
 }
 
 export type ServerMessage =
@@ -82,7 +101,7 @@ export function toRoom(view: WireView, secrets: Secrets, clockOffset: number): R
   const person = (p: WirePerson): Participant => ({
     id: p.id,
     name: p.name,
-    teamId: null,
+    teamId: p.teamId ?? null,
     status: p.status ?? 'active',
     connection: p.connected ? 'connected' : 'disconnected',
     ready: p.ready ?? false,
@@ -94,7 +113,19 @@ export function toRoom(view: WireView, secrets: Secrets, clockOffset: number): R
   const buzz = game.round.buzz
   // A player is sent nobody else, except whoever is answering.
   if (buzz && !participants.some((p) => p.id === buzz.participantId))
-    participants.push(person({ id: buzz.participantId, name: buzz.name, connected: true }))
+    participants.push(person({ id: buzz.participantId, name: buzz.name, teamId: game.participation === 'team' ? buzz.contestantId : null, connected: true }))
+  const stageId = game.stageId ?? STAGE
+  const mapRows = (rows: WireStanding[]) => rows.map(({ participantId, ...row }) => ({ ...row, contestantId: participantId, members: 1 }))
+  const teams = (view.teams ?? []).map((t) => ({ ...t, captainId: t.captainId ?? null, selectedId: t.selectedId ?? null }))
+  if (me?.teamId && me.teamName && !teams.some((t) => t.id === me.teamId))
+    teams.push({ id: me.teamId, name: me.teamName, captainId: null, selectedId: null })
+  const stages = view.stages?.map((s) => makeStage(s.id, s.name, {
+    mode: s.mode, questions: s.questions, status: s.status.toLowerCase() as Stage['status'], advance: s.qualifyCount,
+    captureWindowMs: s.captureMs, teamPolicy: s.teamPolicy,
+    scoring: { correct: s.pointsCorrect, incorrect: s.pointsIncorrect, partial: s.pointsPartial },
+  })) ?? [makeStage(stageId, game.stageName, { questions: game.questions, mode: game.mode ?? 'classic', status: game.stageStatus ?? 'active', ...(settings && { scoring: settings.scoring }) })]
+  const currentStage = stages.find((s) => s.id === stageId)
+  const queue = view.queue?.length ? view.queue : buzz ? [buzz] : []
 
   return {
     code: game.code,
@@ -102,6 +133,9 @@ export function toRoom(view: WireView, secrets: Secrets, clockOffset: number): R
       ...DEFAULT_CONFIG,
       ...settings,
       name: game.name,
+      participation: game.participation ?? 'individual',
+      teamPolicy: currentStage?.teamPolicy ?? 'any',
+      selfSelectTeams: view.selfSelectTeams ?? me?.selfSelectTeams ?? false,
       leaderboard: game.leaderboard,
       // Only its hash is kept, so after a reload nobody can be shown the passcode.
       passcode: settings?.hasPasscode ? (secrets.passcode ?? '(set when you created the room)') : '',
@@ -111,10 +145,10 @@ export function toRoom(view: WireView, secrets: Secrets, clockOffset: number): R
     paused: game.paused,
     hostAway: game.hostAway,
     locked: game.locked,
-    stages: [makeStage(STAGE, game.stageName, { questions: game.questions, status: 'active', ...(settings && { scoring: settings.scoring }) })],
-    activeStageId: STAGE,
+    stages,
+    activeStageId: stageId,
     participants,
-    teams: [],
+    teams,
     round: {
       id: game.round.id ?? undefined,
       question: game.round.question,
@@ -122,19 +156,23 @@ export function toRoom(view: WireView, secrets: Secrets, clockOffset: number): R
       practice: game.round.practice,
       outcome: game.round.outcome,
       openedAt: game.round.openedAt,
-      captureEndsAt: null,
+      captureEndsAt: game.timer?.kind === 'capture' && game.timer.endsAt ? game.timer.endsAt - clockOffset : null,
       excluded: game.round.excluded,
-      buzzes: buzz ? [{ participantId: buzz.participantId, contestantId: buzz.participantId, offsetMs: buzz.offsetMs, state: buzz.state, points: buzz.points ?? undefined }] : [],
+      buzzes: queue.map((b) => ({ ...b, contestantId: b.contestantId ?? b.participantId, points: b.points ?? undefined })),
     },
     timer: game.timer && { ...game.timer, endsAt: game.timer.endsAt && game.timer.endsAt - clockOffset },
-    scores: (view.scores ?? []).map(({ participantId, ...s }) => ({ ...s, contestantId: participantId, stageId: STAGE, by: 'Host' })),
-    standings: (game.standings ?? []).map(({ participantId, ...s }) => ({ ...s, contestantId: participantId, members: 1 })),
+    scores: (view.scores ?? []).map((s) => ({ ...s, contestantId: s.contestantId ?? s.participantId ?? '', stageId: s.stageId ?? stageId, by: 'Host' })),
+    standings: mapRows(game.standings ?? []),
+    stageBoards: Object.fromEntries(Object.entries(view.stageBoards ?? { [stageId]: game.stageStandings ?? [] }).map(([id, rows]) => [id, mapRows(rows)])),
+    myEligibility: me?.buzzBlocked === undefined ? undefined : { blocked: me.buzzBlocked, position: me.queuePosition ?? null, selfSelectTeams: !!me.selfSelectTeams },
+    eligibleCount: view.eligibleCount,
+    previousAttempts: view.previous,
     log: (view.log ?? []).map(({ seq, at, kind, data }) => ({
       ...data,
       seq,
       at,
       kind,
-      stageId: STAGE,
+      stageId: data.stageId ?? stageId,
       participantId: data.participantId ?? undefined,
       contestantId: data.participantId ?? undefined,
       result: data.result ?? undefined,
@@ -167,7 +205,7 @@ export function toWire(c: Command): WireCommand | null {
     case 'round.next':
       return { type: c.type, attemptId: c.roundId, payload: {} }
     case 'judge':
-      return { type: c.type, attemptId: c.roundId, payload: { result: c.result, points: c.points } }
+      return { type: c.type, attemptId: c.roundId, payload: { result: c.result, points: c.points, buzzId: c.buzzId } }
     case 'ready':
       return { type: c.type, payload: { ready: c.ready } }
     case 'event.start':
@@ -176,16 +214,35 @@ export function toWire(c: Command): WireCommand | null {
     case 'event.pause':
       return { type: c.type, payload: { paused: c.paused } }
     case 'round.arm':
-      return { type: c.type, payload: { practice: !!c.practice } }
+      return { type: c.type, payload: { practice: !!c.practice, stageId: c.stageId } }
     case 'score.adjust':
-      return { type: c.type, payload: { participantId: c.contestantId, delta: c.delta, action: c.action, note: c.note } }
+      return { type: c.type, payload: { contestantId: c.contestantId, stageId: c.stageId, delta: c.delta, action: c.action, note: c.note } }
+    case 'team.create':
+    case 'team.rename':
+      return { type: 'team.save', payload: { name: c.name, teamId: c.type === 'team.rename' ? c.id : undefined } }
+    case 'team.remove':
+      return { type: c.type, payload: { teamId: c.id } }
+    case 'team.role':
+      return { type: c.role === 'captain' ? 'team.captain' : 'team.player', payload: { teamId: c.id, participantId: c.participantId } }
+    case 'team.select':
+      return { type: c.type, payload: { teamId: c.teamId } }
+    case 'participant.team':
+      return { type: 'team.assign', payload: { participantIds: c.ids, teamId: c.teamId } }
+    case 'stage.save': {
+      const s = c.stage
+      return { type: c.type, payload: { stageId: s.id || undefined, name: s.name, mode: s.mode, teamPolicy: s.teamPolicy ?? 'any', questions: s.questions, ...s.scoring, captureMs: s.captureWindowMs ?? 750, qualifyCount: s.advance } }
+    }
+    case 'stage.close':
+      return { type: 'stage.complete', payload: { stageId: c.stageId } }
+    case 'stage.advance':
+      return { type: c.type, payload: { stageId: c.stageId, nextStageId: c.nextStageId, contestantIds: c.contestantIds } }
     case 'score.undo':
       return { type: c.type, payload: { entryId: c.entryId } }
     case 'timer.start':
     case 'timer.add':
-      return { type: c.type, payload: { seconds: c.seconds } }
+      return { type: c.type, attemptId: c.roundId, payload: { seconds: c.seconds, stageId: c.stageId, buzzId: c.buzzId } }
     case 'timer.toggle':
-      return { type: 'timer.hold', payload: { held: c.held } }
+      return { type: 'timer.hold', attemptId: c.roundId, payload: { held: c.held, stageId: c.stageId, buzzId: c.buzzId } }
     case 'entries.lock':
       return { type: c.type, payload: { locked: c.locked } }
     case 'participant.status':

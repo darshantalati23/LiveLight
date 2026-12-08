@@ -49,7 +49,18 @@ class RoomController {
             @NotNull @Size(max = 24) @Pattern(regexp = PLAIN_TEXT) String passcode,
             @NotNull @Pattern(regexp = "live|between-rounds|hidden") String leaderboard, boolean spectators,
             @Min(0) @Max(600) int questionSeconds, @Min(0) @Max(600) int answerSeconds,
-            @Min(1) @Max(100) int questions, @NotNull @Valid ScoringRequest scoring) {
+            @Min(1) @Max(100) int questions, @NotNull @Valid ScoringRequest scoring,
+            @Pattern(regexp = "individual|team") String participation, Boolean selfSelectTeams,
+            @Size(max = 20) List<@NotNull @Valid StageRequest> stages,
+            @Size(max = 500) List<@NotBlank @Size(max = 24) @Pattern(regexp = PLAIN_TEXT) String> teamNames) {
+    }
+
+    record StageRequest(
+            @NotBlank @Size(max = 60) @Pattern(regexp = PLAIN_TEXT) String name,
+            @NotNull @Pattern(regexp = "classic|ranked|rebound") String mode,
+            @NotNull @Pattern(regexp = "any|captain|selected") String teamPolicy,
+            @Min(1) @Max(100) int questions, @NotNull @Valid ScoringRequest scoring,
+            @Min(100) @Max(5000) int captureMs, @Min(0) @Max(500) int qualifyCount) {
     }
 
     record JoinRequest(@NotNull @Size(max = 100) String name, @Size(max = 24) String passcode) {
@@ -64,7 +75,8 @@ class RoomController {
     record RecoveryKeyResponse(String recoveryKey) {
     }
 
-    record Preview(String code, String name, boolean needsPasscode, boolean spectators, boolean entriesOpen, boolean finished, boolean joined) {
+    record Preview(String code, String name, boolean needsPasscode, boolean spectators, boolean entriesOpen, boolean finished, boolean joined,
+                   String participation, boolean selfSelectTeams) {
     }
 
     record HostedRoom(String code, String name, String status, long createdAt, long players) {
@@ -97,7 +109,7 @@ class RoomController {
         Room room = rooms.requireByCode(code);
         if (room.suspended()) throw new Rejection(RejectionCode.SUSPENDED);
         return new Preview(room.code(), room.name(), room.passcodeHash() != null, room.spectators(), room.entriesOpen(),
-                room.finished(), existingPlayer(request, room).isPresent());
+                room.finished(), existingPlayer(request, room).isPresent(), room.participation(), room.selfSelectTeams());
     }
 
     @PostMapping("/rooms/{code}/participants")

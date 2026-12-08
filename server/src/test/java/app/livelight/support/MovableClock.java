@@ -10,14 +10,22 @@ import java.time.ZoneOffset;
 public class MovableClock extends Clock {
 
     private volatile Duration offset = Duration.ZERO;
+    private volatile Instant frozen;
 
     public synchronized void advance(Duration by) {
-        offset = offset.plus(by);
+        if (frozen == null) offset = offset.plus(by);
+        else frozen = frozen.plus(by);
+    }
+
+    public AutoCloseable freeze() {
+        frozen = Instant.ofEpochMilli(millis());
+        return () -> frozen = null;
     }
 
     @Override
     public Instant instant() {
-        return Instant.now().plus(offset);
+        Instant fixed = frozen;
+        return fixed == null ? Instant.now().plus(offset) : fixed;
     }
 
     @Override

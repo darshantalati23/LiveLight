@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import app.livelight.live.RoomPublisher;
 import app.livelight.participant.DisplayName;
 import app.livelight.participant.ParticipantService;
+import app.livelight.participant.TeamService;
 import app.livelight.session.Secrets;
 import app.livelight.session.Session;
 import app.livelight.session.Session.Role;
@@ -41,9 +42,11 @@ class RoomService {
     private final ParticipantService participants;
     private final SessionService sessions;
     private final RoomPublisher publisher;
+    private final StageService stages;
+    private final TeamService teams;
 
     RoomService(JdbcClient jdbc, TransactionTemplate transaction, Clock clock, PasswordEncoder passwords, RoomStore rooms,
-                ParticipantService participants, SessionService sessions, RoomPublisher publisher) {
+                ParticipantService participants, SessionService sessions, RoomPublisher publisher, StageService stages, TeamService teams) {
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.clock = clock;
@@ -52,6 +55,8 @@ class RoomService {
         this.participants = participants;
         this.sessions = sessions;
         this.publisher = publisher;
+        this.stages = stages;
+        this.teams = teams;
     }
 
     Created create(RoomController.CreateRequest request) {
@@ -75,17 +80,30 @@ class RoomService {
         Instant now = clock.instant();
         jdbc.sql("""
                 INSERT INTO rooms (id, code, name, capacity, late_join, require_approval, passcode_hash, leaderboard, spectators,
-                                   question_seconds, answer_seconds, recovery_key_hash, created_at, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
+                                   question_seconds, answer_seconds, recovery_key_hash, created_at, expires_at, participation, self_select_teams)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
                 .param(id).param(code).param(q.name().strip()).param(q.capacity()).param(q.lateJoin()).param(q.requireApproval())
                 .param(passcodeHash).param(q.leaderboard()).param(q.spectators()).param(q.questionSeconds()).param(q.answerSeconds())
-                .param(keyHash).param(time(now)).param(time(now.plus(RoomStore.RETENTION))).update();
-        jdbc.sql("""
-                INSERT INTO stages (id, room_id, ordinal, name, questions, points_correct, points_incorrect, points_partial)
-                VALUES (?, ?, 1, 'Main round', ?, ?, ?, ?)""")
-                .param(UUID.randomUUID()).param(id).param(q.questions())
-                .param(q.scoring().correct()).param(q.scoring().incorrect()).param(q.scoring().partial()).update();
-        return sessions.issue(rooms.get(id), Role.HOST, null);
+                .param(keyHash).param(time(now)).param(time(now.plus(RoomStore.RETENTION)))
+                .param(q.participation() == null ? "individual" : q.participation())
+                .param("team".equals(q.participation()) && Boolean.TRUE.equals(q.selfSelectTeams())).update();
+        if (q.stages() == null || q.stages().isEmpty()) {
+            stages.insert(id, 1, new StageService.Rules("Main round", "classic", "any", q.questions(),
+                    q.scoring().correct(), q.scoring().incorrect(), q.scoring().partial(), 750, 0));
+        } else {
+            int ordinal = 1;
+            for (var stage : q.stages()) {
+                stages.insert(id, ordinal++, new StageService.Rules(stage.name().strip(), stage.mode(), stage.teamPolicy(),
+                        stage.questions(), stage.scoring().correct(), stage.scoring().incorrect(), stage.scoring().partial(),
+                        stage.captureMs(), stage.qualifyCount()));
+            }
+        }
+        Room room = rooms.get(id);
+        if (room.teamPlay() && q.teamNames() != null) {
+            Change creation = new Change(room, now, null, "Host");
+            for (String name : q.teamNames()) teams.save(creation, null, DisplayName.of(name));
+        }
+        return sessions.issue(room, Role.HOST, null);
     }
 
     /** Bcrypt is slow on purpose, so it runs before the room is locked. */

@@ -18,12 +18,12 @@ async function createRoom(host: Page, name: string, advanced?: () => Promise<voi
   return host.url().slice(-5)
 }
 
-async function join(player: Page, code: string, name: string) {
+async function join(player: Page, code: string, name: string, waiting = 'You’re in') {
   await player.goto(`/join/${code}`)
   await player.getByLabel('Your name').fill(name)
   await player.getByRole('button', { name: 'Join event' }).click()
   await expect(player).toHaveURL(`/play/${code}`)
-  await expect(says(player)).toHaveText('You’re in')
+  await expect(says(player)).toHaveText(waiting)
 }
 
 const says = (player: Page) => player.locator('.phone__state h1')
@@ -31,7 +31,13 @@ const says = (player: Page) => player.locator('.phone__state h1')
 const key = (host: Page, name: string) => host.locator('.desk__deck').getByRole('button', { name: new RegExp(`^${name}`) })
 const buzz = (player: Page) => player.getByRole('button', { name: 'Buzz', exact: true })
 
+test.afterEach(async ({ browser }) => {
+  await Promise.all(browser.contexts().map((context) => context.close()))
+})
+
 test('a whole competition across four browsers, a lost phone and a server crash', async ({ browser, baseURL, backend }) => {
+  // Includes a cold JVM boot after the crash, which can be slow on desktop runners.
+  test.setTimeout(180_000)
   const host = await device(browser, baseURL)
   const asha = await device(browser, baseURL, 390, 844)
   const ravi = await device(browser, baseURL, 360, 740)
@@ -114,6 +120,143 @@ test('a whole competition across four browsers, a lost phone and a server crash'
   await laptop.getByRole('button', { name: 'Recover event' }).click()
   await expect(laptop.locator('.results__winner')).toHaveText(winner)
   await expect(host.locator('.results__winner')).toBeHidden()
+})
+
+test('live Ranked recovers its queue after a server restart and advances the next answer', async ({ browser, baseURL, backend }, testInfo) => {
+  test.setTimeout(180_000)
+  const host = await device(browser, baseURL)
+  const asha = await device(browser, baseURL, 360)
+  const bijal = await device(browser, baseURL, 390)
+  const charu = await device(browser, baseURL, 768)
+  const screen = await device(browser, baseURL, 1440)
+  const audience = await device(browser, baseURL, 1024)
+  const pageErrors: string[] = []
+  for (const page of [host, asha, bijal, charu, screen, audience]) page.on('pageerror', (error) => pageErrors.push(error.message))
+  const code = await createRoom(host, 'Ranked science', async () => {
+    await host.getByText('Competition', { exact: true }).click()
+    await host.getByLabel('Buzzer mode').selectOption('ranked')
+    await host.getByLabel('Capture window (seconds)').fill('5')
+  })
+  await Promise.all([join(asha, code, 'Asha'), join(bijal, code, 'Bijal'), join(charu, code, 'Charu')])
+  await Promise.all([screen.goto(`/display/${code}`), audience.goto(`/watch/${code}`)])
+  await host.getByRole('button', { name: 'Start competition' }).click()
+  await key(host, 'Open buzzer').click()
+  await buzz(asha).dispatchEvent('pointerdown', { button: 0 })
+  await expect(says(asha)).toHaveText('You’re 1st in line')
+  await expect(key(host, 'Correct')).toHaveCount(0)
+  await buzz(bijal).dispatchEvent('pointerdown', { button: 0 })
+  await expect(says(bijal)).toHaveText('You’re 2nd in line')
+  await buzz(charu).dispatchEvent('pointerdown', { button: 0 })
+  await expect(host.locator('.queue__name')).toHaveText(['Asha', 'Bijal', 'Charu'])
+  await backend.kill()
+  await expect(says(asha)).toHaveText(/No connection|Reconnecting…/)
+  await backend.start()
+  await expect(host.locator('.queue__name')).toHaveText(['Asha', 'Bijal', 'Charu'], { timeout: 30_000 })
+  await expect(screen.locator('.pj-winner')).toHaveText('Asha')
+  await expect(key(host, 'Incorrect')).toBeEnabled()
+  await host.screenshot({ path: testInfo.outputPath('ranked-host.png') })
+  await key(host, 'Incorrect').click()
+  await expect(says(bijal)).toHaveText('You’re in. Answer now')
+  await expect(screen.locator('.pj-winner')).toHaveText('Bijal')
+  await key(host, 'Correct').click()
+  await expect(bijal.locator('.phone__score')).toHaveText('10')
+  await expect(asha.locator('.phone__score')).toHaveText('-5')
+  await expect(audience.getByText('Bijal', { exact: true }).first()).toBeVisible()
+  expect(pageErrors).toEqual([])
+})
+
+test('live team Rebound scores teams and records the captain who answered', async ({ browser, baseURL }) => {
+  const host = await device(browser, baseURL)
+  const meera = await device(browser, baseURL, 390)
+  const aarav = await device(browser, baseURL, 390)
+  const jay = await device(browser, baseURL, 360)
+  const rohan = await device(browser, baseURL, 390)
+  const nisha = await device(browser, baseURL, 390)
+  const diya = await device(browser, baseURL, 360)
+  const code = await createRoom(host, 'Team challenge', async () => {
+    await host.getByRole('radio', { name: 'Teams', exact: true }).click()
+    await host.getByText('Competition', { exact: true }).click()
+    await host.getByLabel('Buzzer mode').selectOption('rebound')
+    await host.locator('summary').filter({ hasText: /^Teams/ }).click()
+    await host.getByLabel('Team names').fill('Alpha, Beta, Gamma')
+    await host.getByLabel('Who may buzz').selectOption('captain')
+  })
+  await Promise.all([
+    join(meera, code, 'Meera', 'You can’t buzz'), join(aarav, code, 'Aarav', 'You can’t buzz'),
+    join(jay, code, 'Jay', 'You can’t buzz'), join(rohan, code, 'Rohan', 'You can’t buzz'),
+    join(nisha, code, 'Nisha', 'You can’t buzz'), join(diya, code, 'Diya', 'You can’t buzz'),
+  ])
+  for (const [player, team] of [
+    [meera, 'Alpha'], [aarav, 'Alpha'], [jay, 'Beta'], [rohan, 'Beta'], [nisha, 'Gamma'], [diya, 'Gamma'],
+  ] as const) {
+    await player.getByLabel('Your team').selectOption({ label: team })
+    await expect(player.locator('.phone__who')).toContainText(team)
+  }
+  await host.getByRole('radio', { name: 'Teams', exact: true }).click()
+  for (const [team, captain] of [['Alpha', 'Meera'], ['Beta', 'Jay'], ['Gamma', 'Nisha']]) {
+    await host.getByLabel(`Captain for ${team}`).selectOption({ label: captain })
+  }
+  await host.getByRole('button', { name: 'Start competition' }).click()
+  await key(host, 'Open buzzer').click()
+  await expect(aarav.locator('.phone__state')).toContainText('Only your team captain can buzz')
+  await buzz(meera).dispatchEvent('pointerdown', { button: 0 })
+  await expect(host.locator('.nameplate__name')).toHaveText('Alpha')
+  await key(host, 'Incorrect').click()
+  await key(host, 'Reopen buzzer').click()
+  await expect(aarav.locator('.phone__state')).toContainText('Your team already attempted this question')
+  await expect(jay.locator('.phone__eyebrow')).toContainText('Question 1 · attempt 2')
+  await buzz(jay).dispatchEvent('pointerdown', { button: 0 })
+  await expect(host.locator('.nameplate__name')).toHaveText('Beta')
+  await key(host, 'Correct').click()
+  for (const [player, score] of [[meera, '-5'], [aarav, '-5'], [jay, '10'], [rohan, '10'], [nisha, '0'], [diya, '0']] as const)
+    await expect(player.locator('.phone__score')).toHaveText(score)
+  await host.getByText('Score history (2)').click()
+  await expect(host.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Meera')
+  await expect(host.getByRole('row').filter({ hasText: 'Beta' })).toContainText('Jay')
+})
+
+test('live qualification advances three stages with different modes and scores', async ({ browser, baseURL }) => {
+  const host = await device(browser, baseURL)
+  const asha = await device(browser, baseURL, 390)
+  const bijal = await device(browser, baseURL, 360)
+  const code = await createRoom(host, 'Three stages', async () => {
+    await host.getByText('Competition', { exact: true }).click()
+    await host.getByLabel('Planned questions').fill('1')
+    await host.getByText('More stages', { exact: true }).click()
+    await host.getByRole('button', { name: 'Add stage' }).click()
+    await host.getByRole('button', { name: 'Add stage' }).click()
+    await host.getByLabel('Stage mode').nth(0).selectOption('ranked')
+    await host.getByLabel('Stage mode').nth(1).selectOption('rebound')
+    await host.getByLabel('Suggested qualifiers from the first stage').fill('1')
+  })
+  await Promise.all([join(asha, code, 'Asha'), join(bijal, code, 'Bijal')])
+  await host.getByRole('radio', { name: 'Stages', exact: true }).click()
+  const semifinal = host.locator('li').filter({ has: host.locator('summary').filter({ hasText: 'Semi-final' }) })
+  await semifinal.locator('summary').click()
+  await semifinal.getByLabel('Correct points').fill('15')
+  await semifinal.getByLabel('Capture window (ms)').fill('300')
+  await semifinal.getByRole('button', { name: 'Save stage' }).click()
+  await host.getByRole('button', { name: 'Start competition' }).click()
+  await key(host, 'Open buzzer').click()
+  await buzz(asha).dispatchEvent('pointerdown', { button: 0 })
+  await key(host, 'Correct').click()
+  await key(host, 'End stage').click()
+  await host.getByRole('button', { name: 'Advance 1 and start Semi-final' }).click()
+  await expect(bijal.locator('.phone__state')).toContainText('did not qualify')
+  await key(host, 'Open buzzer').click()
+  await buzz(asha).dispatchEvent('pointerdown', { button: 0 })
+  await key(host, 'Correct').click()
+  await expect(asha.locator('.phone__score')).toHaveText('25')
+  await host.getByRole('radio', { name: 'Stages', exact: true }).click()
+  await host.getByRole('button', { name: 'End this stage and choose qualifiers' }).click()
+  await host.getByRole('button', { name: 'Advance 1 and start Final' }).click()
+  await key(host, 'Open buzzer').click()
+  await buzz(asha).dispatchEvent('pointerdown', { button: 0 })
+  await key(host, 'Partial').click()
+  await expect(asha.locator('.phone__score')).toHaveText('30')
+  await host.getByRole('button', { name: 'Finish…' }).click()
+  await host.getByRole('button', { name: 'Finish and show results' }).click()
+  await expect(host.locator('.results__winner')).toHaveText('Asha')
 })
 
 test('hidden scores never reach a player or the big screen', async ({ browser, baseURL }) => {

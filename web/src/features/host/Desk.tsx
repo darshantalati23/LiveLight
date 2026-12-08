@@ -15,14 +15,19 @@ import {
   signed,
   timerRemaining,
 } from '../../domain/selectors'
-import type { Buzz, Room } from '../../domain/types'
+import type { Buzz, JudgeResult, Room } from '../../domain/types'
+import { isDemo } from '../../services/mode'
 import { useNow } from '../../services/hooks'
 import { useHost } from './context'
 
 export function deskState(room: Room): { tone: Tone; title: string; note: string } {
   const stage = activeStage(room)
   if (room.paused) return { tone: 'hold', title: 'Paused', note: 'Phones are locked and the timer is held.' }
+  if (!isDemo && stage.status === 'completed')
+    return { tone: 'off', title: 'Stage complete', note: hasMoreStages(room) ? 'Confirm who advances to the next stage.' : 'This stage has concluded.' }
   switch (room.phase) {
+    case 'capturing':
+      return { tone: 'go', title: 'Capturing buzzes', note: 'Eligible contestants can still enter the queue.' }
     case 'armed':
       return { tone: 'go', title: 'Buzzer open', note: stage.mode === 'ranked' ? 'Presses are recorded in order.' : 'The first accepted press wins.' }
     case 'answering':
@@ -31,8 +36,8 @@ export function deskState(room: Room): { tone: Tone; title: string; note: string
       const outcome = room.round.outcome ?? 'unanswered'
       return {
         tone: outcome === 'correct' || outcome === 'partial' ? 'go' : outcome === 'incorrect' ? 'stop' : outcome === 'void' ? 'hold' : 'off',
-        title: { correct: 'Correct', partial: 'Part marks', incorrect: 'Incorrect', void: 'Attempt voided', unanswered: 'Round closed' }[outcome],
-        note: outcome === 'unanswered' ? 'Nobody buzzed.' : 'The buzzer is closed.',
+        title: { correct: 'Correct', partial: 'Part marks', incorrect: 'Incorrect', void: 'Attempt voided', unanswered: 'Round closed', pass: 'Passed', exhausted: 'Queue exhausted' }[outcome],
+        note: outcome === 'unanswered' ? 'Nobody buzzed.' : outcome === 'exhausted' ? 'No eligible contestants remain in the queue.' : 'The buzzer is closed.',
       }
     }
     default:
@@ -48,9 +53,9 @@ function TimerReadout() {
   const remaining = timerRemaining(room, now)
   return (
     <div className="desk__timer">
-      <span className="small muted">{timer.kind === 'question' ? 'To buzz' : 'To answer'}</span>
+      <span className="small muted">{timer.kind === 'capture' ? 'Capture window' : timer.kind === 'question' ? 'To buzz' : 'To answer'}</span>
       <strong className="num" data-expired={remaining === 0 || undefined}>{formatClock(remaining)}</strong>
-      {can('rounds') && remaining > 0 && (
+      {timer.kind !== 'capture' && can('rounds') && remaining > 0 && (
         <span className="row">
           <Button size="sm" variant="quiet" icon={timer.endsAt ? 'pause' : 'play'} aria-label={timer.endsAt ? 'Hold timer' : 'Run timer'} onClick={() => void send({ type: 'timer.toggle', held: !!timer.endsAt })} />
           <Button size="sm" variant="quiet" onClick={() => void send({ type: 'timer.add', seconds: 10 })}>+10 s</Button>
@@ -64,7 +69,7 @@ function TimerReadout() {
 function Queue({ buzzes }: { buzzes: Buzz[] }) {
   const { room } = useHost()
   const first = buzzes[0]?.offsetMs ?? 0
-  const words = { answering: 'Answering', queued: 'Waiting', correct: 'Correct', incorrect: 'Incorrect', partial: 'Part marks', void: 'Voided', skipped: 'Not needed' }
+  const words = { answering: 'Answering', queued: 'Waiting', correct: 'Correct', incorrect: 'Incorrect', partial: 'Part marks', void: 'Voided', skipped: 'Not needed', pass: 'Passed' }
   return (
     <div className="queue">
       <h3 className="eyebrow">Order received</h3>
@@ -84,30 +89,35 @@ function Queue({ buzzes }: { buzzes: Buzz[] }) {
           )
         })}
       </ol>
-      <p className="small muted">Times are when the server received each press, not reaction times.</p>
+      <p className="small muted">{buzzes.filter((b) => b.state === 'queued').length} waiting. Positions are assigned during server arbitration.</p>
     </div>
   )
 }
 
 function Excluded() {
   const { room } = useHost()
-  if (!room.round.excluded.length) return null
   return (
-    <p className="desk__excluded">
-      <strong>Already tried:</strong> {room.round.excluded.map((id) => contestantName(room, id)).join(', ')}
-    </p>
+    <>
+      {room.round.excluded.length > 0 && <p className="desk__excluded">
+        <strong>Already tried:</strong> {room.round.excluded.map((id) => contestantName(room, id)).join(', ')}
+      </p>}
+      {!!room.previousAttempts?.length && <details><summary>Previous attempts</summary><ol>
+        {room.previousAttempts.map((a) => <li key={a.number}>{a.contestantId ? contestantName(room, a.contestantId) : 'No winner'} · {a.outcome.toLowerCase()}</li>)}
+      </ol></details>}
+    </>
   )
 }
 
 function Stage() {
   const { room } = useHost()
   const stage = activeStage(room)
-  const eligible = eligibleParticipants(room).length
-  const total = activeParticipants(room).length
+  const eligible = room.eligibleCount ?? eligibleParticipants(room).length
+  const total = room.config.participation === 'team' && !isDemo ? room.teams.length : activeParticipants(room).length
   const away = activeParticipants(room).filter((p) => p.connection !== 'connected').length
   const buzz = featuredBuzz(room)
   const question = room.round.practice ? 'Practice' : `Q${room.round.question}`
 
+  if (room.phase === 'capturing') return <Queue buzzes={room.round.buzzes} />
   if (room.phase === 'ready' || room.phase === 'lobby' || room.phase === 'armed') {
     const armed = room.phase === 'armed'
     return (
@@ -196,8 +206,8 @@ function Deck({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () =
   const undoable = lastUndoable(room)
   const offline = link !== 'online'
 
-  const judge = (result: 'correct' | 'incorrect' | 'partial' | 'void', points?: number) => {
-    if (buzz) void send({ type: 'judge', roundId: room.round.id, result, points, participantId: buzz.participantId, question: room.round.question, attempt: room.round.attempt })
+  const judge = (result: JudgeResult, points?: number) => {
+    if (buzz) void send({ type: 'judge', roundId: room.round.id, buzzId: buzz.id, result, points, participantId: buzz.participantId, question: room.round.question, attempt: room.round.attempt })
   }
 
   const pauseKey = can('rounds') && room.startedAt && (
@@ -209,12 +219,14 @@ function Deck({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () =
 
   if (room.paused) {
     main = [pauseKey]
+  } else if (!isDemo && stage.status === 'completed') {
+    main = [can('settings') && hasMoreStages(room) && <Key key="qualify" label="Choose qualifiers" onClick={onStageEnd} />]
   } else if (room.phase === 'ready' || room.phase === 'lobby') {
     if (can('rounds')) {
       main = [
-        <Key key="arm" lead tone="go" label="Open buzzer" detail={room.round.practice || room.phase === 'lobby' ? 'Practice' : `Question ${room.round.question}`} hint="A" disabled={offline} onClick={() => void send({ type: 'round.arm', practice: room.phase === 'lobby' })} />,
+        <Key key="arm" lead tone="go" label="Open buzzer" detail={room.round.practice || room.phase === 'lobby' ? 'Practice' : `Question ${room.round.question}`} hint="A" disabled={offline} onClick={() => void send({ type: 'round.arm', stageId: stage.id, practice: room.phase === 'lobby' })} />,
         <Key key="timer" label="Start timer" detail={`${room.config.questionSeconds || 30} s`} hint="T" icon="clock" disabled={offline} onClick={() => void send({ type: 'timer.start', kind: 'question', seconds: room.config.questionSeconds || 30 })} />,
-        room.phase === 'ready' && <Key key="practice" label="Practice round" detail="No points" icon="hand" disabled={offline} onClick={() => void send({ type: 'round.arm', practice: true })} />,
+        room.phase === 'ready' && <Key key="practice" label="Practice round" detail="No points" icon="hand" disabled={offline} onClick={() => void send({ type: 'round.arm', stageId: stage.id, practice: true })} />,
       ]
       aside = [pauseKey]
     }
@@ -223,6 +235,8 @@ function Deck({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () =
       main = [<Key key="close" lead tone="ink" label="Close buzzer" detail="No answer" hint="A" disabled={offline} onClick={() => void send({ type: 'round.close', roundId: room.round.id })} />]
       aside = [pauseKey]
     }
+  } else if (room.phase === 'capturing') {
+    aside = [pauseKey]
   } else if (room.phase === 'answering') {
     if (can('adjudicate')) {
       main = [
@@ -234,15 +248,17 @@ function Deck({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () =
     }
     aside = [
       can('adjudicate') && <Key key="v" icon="void" label="Void" detail="No points" hint="V" disabled={offline} onClick={() => judge('void')} />,
+      !isDemo && stage.mode !== 'classic' && can('adjudicate') && <Key key="pass" label="Pass" detail="No points" disabled={offline} onClick={() => judge('pass')} />,
       pauseKey,
     ]
   } else if (room.phase === 'resolved') {
-    const reopenable = room.round.outcome !== 'correct' && room.round.outcome !== 'partial'
-    const reopenFirst = reopenable && stage.mode === 'rebound' && room.round.outcome !== 'unanswered' && eligibleParticipants(room).length > 0
+    const reopenable = (isDemo || stage.mode !== 'ranked') && room.round.outcome !== 'correct' && room.round.outcome !== 'partial'
+    const reopenFirst = reopenable && stage.mode === 'rebound' && room.round.outcome !== 'unanswered'
+      && (room.eligibleCount ?? eligibleParticipants(room).length) > 0
     const lastQuestion = !room.round.practice && room.round.question >= stage.questions
     if (can('rounds')) {
       const reopen = reopenable && (
-        <Key key="r" icon="reopen" lead={reopenFirst} tone={reopenFirst ? 'go' : undefined} label="Reopen buzzer" detail="Same question" hint="R" disabled={offline} onClick={() => void send({ type: 'round.reopen', roundId: room.round.id })} />
+        <Key key="r" icon="reopen" lead={reopenFirst} tone={reopenFirst ? 'go' : undefined} label="Reopen buzzer" detail="Same question" hint="R" disabled={offline || room.eligibleCount === 0} onClick={() => void send({ type: 'round.reopen', roundId: room.round.id })} />
       )
       const next = (
         <Key
@@ -273,7 +289,7 @@ function Deck({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () =
     <div className="desk__deck">
       <div className="desk__keys">{main}</div>
       <div className="desk__keys desk__keys--aside">{aside}</div>
-      {main.filter(Boolean).length === 0 && (
+      {main.filter(Boolean).length === 0 && room.phase !== 'capturing' && (
         <p className="muted small">
           {room.phase === 'answering' ? 'The host or a scorer is judging this answer.' : 'Round controls are handled by someone with that permission.'}
         </p>

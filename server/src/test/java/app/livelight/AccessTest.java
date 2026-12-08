@@ -194,8 +194,13 @@ class AccessTest extends ServerTest {
         String attempt = game.arm();
         assertThat(bilal.send("ready", null, Map.of("ready", true)).code()).isEqualTo("NOT_ELIGIBLE");
         assertThat(buzz(bilal, attempt).code()).isEqualTo("NOT_ELIGIBLE");
-        ok(buzz(asha, attempt));
-        var waiting = bilal.untilPhase("answering");
+        var accepted = buzz(asha, attempt);
+        ok(accepted);
+        // Wait for the same committed revision as the winner without asking the
+        // pending projection to reveal that the room is currently answering.
+        var waiting = bilal.untilVersion(accepted.roomVersion());
+        assertThat(waiting.at("/game/phase").stringValue()).isEqualTo("lobby");
+        assertThat(waiting.at("/game/timer").isNull()).isTrue();
         assertThat(waiting.at("/game/round/buzz").isNull()).isTrue();
         assertThat(waiting.at("/game/standings").isNull()).isTrue();
     }

@@ -10,12 +10,14 @@ import org.springframework.stereotype.Service;
 
 import app.livelight.participant.Participant;
 import app.livelight.participant.ParticipantService;
+import app.livelight.participant.TeamService;
 import app.livelight.room.Change;
 import app.livelight.room.Room;
 import app.livelight.room.RoomEvents;
 import app.livelight.room.RoomEvents.Kind;
 import app.livelight.room.RoomStore;
 import app.livelight.room.Stage;
+import app.livelight.room.StageService;
 import app.livelight.room.Timer;
 import app.livelight.round.Attempt.Status;
 import app.livelight.scoring.ScoreService;
@@ -26,7 +28,7 @@ import app.livelight.shared.RejectionCode;
 @Service
 public class RoundService {
 
-    public enum Result { CORRECT, INCORRECT, PARTIAL, VOID }
+    public enum Result { CORRECT, INCORRECT, PARTIAL, VOID, PASS }
 
     private final JdbcClient jdbc;
     private final RoomStore rooms;
@@ -34,15 +36,19 @@ public class RoundService {
     private final ParticipantService participants;
     private final ScoreService scores;
     private final RoomEvents events;
+    private final TeamService teams;
+    private final StageService stages;
 
     RoundService(JdbcClient jdbc, RoomStore rooms, RoundStore rounds, ParticipantService participants,
-                 ScoreService scores, RoomEvents events) {
+                 ScoreService scores, RoomEvents events, TeamService teams, StageService stages) {
         this.jdbc = jdbc;
         this.rooms = rooms;
         this.rounds = rounds;
         this.participants = participants;
         this.scores = scores;
         this.events = events;
+        this.teams = teams;
+        this.stages = stages;
     }
 
     // ---- Room lifecycle ----
@@ -51,8 +57,9 @@ public class RoundService {
         Room room = change.room();
         if (room.status() != Room.Status.LOBBY) throw new Rejection(RejectionCode.ALREADY_DONE, "The competition has already started");
         if (room.currentAttemptId() != null) throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "End the practice round first");
-        if (participants.all(room.id()).stream().noneMatch(Participant::active))
-            throw new Rejection(RejectionCode.NO_ELIGIBLE, "Nobody has joined yet");
+        Stage stage = rooms.stage(room.id());
+        requireSomeoneEligible(room, stage, Set.of());
+        stages.activate(stage.id());
         jdbc.sql("UPDATE rooms SET status = 'LIVE', started_at = ? WHERE id = ?").param(time(change.now())).param(room.id()).update();
         rooms.saveTimer(room.id(), null);
         events.append(change, Kind.EVENT, "Competition started");
@@ -63,11 +70,14 @@ public class RoundService {
         requireLive(room);
         Attempt current = rounds.current(room);
         if (current != null && current.status() == Status.BUZZED) {
-            rounds.judge(current.buzz().id(), "VOID", 0, change.now());
+            rounds.judge(current.buzz().id(), "VOID", 0, change.now(), change.hostAuditId());
+            rounds.resolve(current.id(), "VOID");
+        } else if (current != null && current.status() == Status.CAPTURING) {
             rounds.resolve(current.id(), "VOID");
         } else if (current != null && current.status() == Status.ARMED) {
             rounds.resolve(current.id(), "UNANSWERED");
         }
+        stages.markCompleted(rooms.stage(room.id()).id());
         jdbc.sql("UPDATE rooms SET status = 'FINISHED', paused = false, scene = 'auto', finished_at = ? WHERE id = ?")
                 .param(time(change.now())).param(room.id()).update();
         rooms.saveTimer(room.id(), null);
@@ -88,15 +98,20 @@ public class RoundService {
 
     // ---- Buzzer lifecycle ----
 
-    public void arm(Change change, boolean practice) {
+    public void arm(Change change, boolean practice, UUID stageId) {
         Room room = change.room();
         requireNotPaused(room);
+        Stage stage = rooms.stage(room.id());
+        if ((stageId != null || stage.ordinal() > 1) && !stage.id().equals(stageId))
+            throw new Rejection(RejectionCode.STALE_ROUND, "The active stage changed");
+        if (stage.status() == Stage.Status.COMPLETED)
+            throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "Advance to the next stage first");
         Attempt current = rounds.current(room);
         if (current != null && current.status() == Status.ARMED) throw new Rejection(RejectionCode.ALREADY_DONE, "The buzzer is already open");
         if (current != null || (!practice && room.status() != Room.Status.LIVE)) throw new Rejection(RejectionCode.NOT_ALLOWED_NOW);
-        requireSomeoneEligible(room, Set.of());
-        UUID round = rounds.insertRound(room, rooms.stage(room.id()).id(), practice, change.now());
-        open(change, round, 1);
+        requireSomeoneEligible(room, stage, Set.of());
+        UUID round = rounds.insertRound(room, stage.id(), practice, change.now());
+        open(change, round, 1, stage.mode());
         events.append(change, Kind.ROUND, practice ? "Practice round opened" : "Buzzer opened for question " + room.questionNumber());
     }
 
@@ -110,10 +125,13 @@ public class RoundService {
     /** Same question, new attempt. Anyone who answered wrongly sits out. */
     public void reopen(Change change, UUID attemptId) {
         Attempt current = requireCurrent(change.room(), attemptId, Status.RESOLVED);
+        Stage stage = rooms.stage(change.room().id());
+        if (current.ranked() || stage.status() == Stage.Status.COMPLETED)
+            throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "This question cannot be reopened");
         if (current.outcome().equals("CORRECT") || current.outcome().equals("PARTIAL"))
             throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "This question has been answered");
-        requireSomeoneEligible(change.room(), rounds.excluded(current.roundId()));
-        open(change, current.roundId(), current.number() + 1);
+        requireSomeoneEligible(change.room(), stage, rounds.excluded(current.roundId()));
+        open(change, current.roundId(), current.number() + 1, current.mode());
         events.append(change, Kind.ROUND, "Question " + current.questionNumber() + " reopened, attempt " + (current.number() + 1));
     }
 
@@ -129,41 +147,74 @@ public class RoundService {
         Room room = change.room();
         Participant player = participants.require(room.id(), participantId);
         Attempt current = rounds.current(room);
-        Set<UUID> excluded = current == null ? Set.of() : rounds.excluded(current.roundId());
-        RejectionCode refusal = BuzzRules.refusal(room.paused(), current, player, excluded, attemptId);
+        RejectionCode refusal = BuzzRules.refusal(room.paused(), current, player, Set.of(), attemptId);
+        UUID contestant = TeamService.contestant(room, player);
+        if (refusal == RejectionCode.BEATEN && contestant != null) {
+            if (contestant.equals(current.buzz().contestantId())
+                    || (current.ranked() && rounds.queue(current.id()).stream().anyMatch(b -> contestant.equals(b.contestantId()))))
+                throw new Rejection(RejectionCode.ALREADY_DONE, "Your contestant has already buzzed");
+        }
         if (refusal != null) throw new Rejection(refusal);
-        if (!rounds.claim(current.id())) throw new Rejection(RejectionCode.BEATEN);
+        Stage stage = rooms.stage(room.id());
+        var excluded = rounds.excluded(current.roundId());
+        String blocked = TeamService.blocked(room, stage, player, teams.all(room.id()), stages.eligible(stage), excluded);
+        if (blocked != null) throw new Rejection(RejectionCode.NOT_ELIGIBLE, blocked);
 
         long offset = change.now().toEpochMilli() - current.openedAt().toEpochMilli();
-        rounds.insertBuzz(room.id(), current.id(), player.id(), offset, change.now());
-        rooms.saveTimer(room.id(), Timer.start(Timer.ANSWER, room.answerSeconds(), change.now()));
-        events.append(change, Kind.BUZZ, player.name() + " buzzed first", player.id(), null);
+        if (current.ranked()) {
+            // The locked room serializes appends, and the database rejects repeated contestants or positions.
+            var queue = rounds.queue(current.id());
+            if (queue.stream().anyMatch(b -> contestant.equals(b.contestantId())))
+                throw new Rejection(RejectionCode.ALREADY_DONE, room.teamPlay() ? "Your team has already buzzed" : "You have already buzzed");
+            int position = queue.size() + 1;
+            rounds.insertBuzz(room.id(), current.id(), player.id(), contestant, offset, change.now(), current.mode(), position);
+            if (position == 1) {
+                rounds.startCapture(current.id());
+                long ms = stage.captureMs();
+                rooms.saveTimer(room.id(), new Timer("capture", ms, ms, change.now().plusMillis(ms), false));
+            }
+            events.append(change, Kind.BUZZ, player.name() + " entered the queue at " + position, player.id(), null);
+        } else {
+            if (!rounds.claim(current.id())) throw new Rejection(RejectionCode.BEATEN);
+            rounds.insertBuzz(room.id(), current.id(), player.id(), contestant, offset, change.now(), current.mode(), 1);
+            answerTimer(change);
+            events.append(change, Kind.BUZZ, player.name() + " buzzed first", player.id(), null);
+        }
     }
 
     /** @param customPoints null to use the stage's points */
-    public void judge(Change change, UUID attemptId, Result result, Integer customPoints) {
+    public void judge(Change change, UUID attemptId, Result result, Integer customPoints, UUID buzzId) {
         Room room = change.room();
         requireNotPaused(room);
         Attempt current = rounds.current(room);
         if (current == null || !current.id().equals(attemptId))
             throw new Rejection(RejectionCode.ALREADY_DONE, "That answer was already settled and the round moved on");
+        if (current.status() == Status.CAPTURING)
+            throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "Wait for the capture window to close");
         if (current.buzz() == null) throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "Nobody has buzzed");
+        if (current.status() == Status.RESOLVED || ((current.ranked() || buzzId != null) && !current.buzz().id().equals(buzzId)))
+            throw new Rejection(RejectionCode.ALREADY_DONE, "That answer opportunity is no longer active");
 
-        int points = current.practice() ? 0 : points(rooms.stage(room.id()), result, customPoints);
-        if (!rounds.judge(current.buzz().id(), result.name(), points, change.now()))
-            throw new Rejection(RejectionCode.ALREADY_DONE, "This answer was already marked " + current.buzz().result().toLowerCase());
-        rounds.resolve(current.id(), result.name());
-        rooms.saveTimer(room.id(), null);
+        Stage stage = rooms.stage(room.id());
+        int points = current.practice() ? 0 : points(stage, result, customPoints);
+        if (!rounds.judge(current.buzz().id(), result.name(), points, change.now(), change.hostAuditId()))
+            throw new Rejection(RejectionCode.ALREADY_DONE);
+        if (current.ranked() && (result == Result.INCORRECT || result == Result.PASS)) {
+            if (!advanceQueue(change, current, current.buzz().position())) rounds.resolve(current.id(), "EXHAUSTED");
+        } else {
+            rounds.resolve(current.id(), result.name());
+            rooms.saveTimer(room.id(), null);
+        }
 
         Participant player = participants.require(room.id(), current.buzz().participantId());
         String word = result.name().toLowerCase();
         String text = player.name() + ": " + word + (points == 0 ? "" : " (" + ScoreService.signed(points) + ")");
         long seq = events.append(change, Kind.JUDGE, text, player.id(), word);
-        if (points != 0) scores.recordAnswer(change, seq, player.id(), current.buzz().id(), word, points);
+        if (points != 0) scores.recordAnswer(change, seq, current, word, points);
     }
 
     static int points(Stage stage, Result result, Integer custom) {
-        if (result == Result.VOID) return 0;
+        if (result == Result.VOID || result == Result.PASS) return 0;
         if (custom != null) {
             // "Correct, minus 50" is a slip, not a decision.
             if (result == Result.INCORRECT ? custom > 0 : custom < 0)
@@ -186,13 +237,13 @@ public class RoundService {
         saveTimer(change, Timer.start(Timer.QUESTION, seconds, change.now()));
     }
 
-    public void holdTimer(Change change, boolean held) {
-        Timer timer = requireTimer(change.room());
+    public void holdTimer(Change change, boolean held, UUID buzzId) {
+        Timer timer = requireTimer(change.room(), buzzId);
         saveTimer(change, held ? timer.hold(change.now(), false) : timer.run(change.now()));
     }
 
-    public void addTime(Change change, int seconds) {
-        saveTimer(change, requireTimer(change.room()).add(seconds, change.now()));
+    public void addTime(Change change, int seconds, UUID buzzId) {
+        saveTimer(change, requireTimer(change.room(), buzzId).add(seconds, change.now()));
     }
 
     /**
@@ -204,8 +255,14 @@ public class RoundService {
     public boolean expireTimer(Change change) {
         Room room = change.room();
         if (room.timer() == null || !room.timer().due(change.now())) return false;
-        rooms.saveTimer(room.id(), room.timer().expire());
         Attempt current = rounds.current(room);
+        if (current != null && current.status() == Status.CAPTURING) {
+            boolean answering = advanceQueue(change, current, 0);
+            if (!answering) rounds.resolve(current.id(), "EXHAUSTED");
+            events.append(change, Kind.ROUND, answering ? "Capture closed; the first eligible contestant may answer" : "No eligible contestant in the queue");
+            return true;
+        }
+        rooms.saveTimer(room.id(), room.timer().expire());
         if (current != null && current.status() == Status.ARMED) {
             rounds.resolve(current.id(), "UNANSWERED");
             events.append(change, Kind.ROUND, "Time ran out with no buzz");
@@ -218,8 +275,8 @@ public class RoundService {
 
     // ---- Helpers ----
 
-    private void open(Change change, UUID roundId, int number) {
-        rounds.openAttempt(change.room().id(), roundId, number, change.now());
+    private void open(Change change, UUID roundId, int number, String mode) {
+        rounds.openAttempt(change.room().id(), roundId, number, change.now(), mode);
         rooms.saveTimer(change.room().id(), Timer.start(Timer.QUESTION, change.room().questionSeconds(), change.now()));
     }
 
@@ -228,11 +285,18 @@ public class RoundService {
         events.append(change, Kind.QUIET, "");
     }
 
-    private static Timer requireTimer(Room room) {
+    private Timer requireTimer(Room room, UUID buzzId) {
         requireNotPaused(room);
         // A spent timer cannot be revived: the round it was timing may already be closed.
         if (room.timer() == null || (!room.timer().running() && room.timer().remainingMs() == 0))
             throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "No timer is running");
+        if (room.timer().kind().equals("capture"))
+            throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "The capture window is set by the stage rules");
+        if (Timer.ANSWER.equals(room.timer().kind())) {
+            Attempt attempt = rounds.current(room);
+            if (attempt != null && attempt.ranked() && !attempt.buzz().id().equals(buzzId))
+                throw new Rejection(RejectionCode.STALE_ROUND, "The timer belongs to a different answer");
+        }
         return room.timer();
     }
 
@@ -253,8 +317,28 @@ public class RoundService {
         return current;
     }
 
-    private void requireSomeoneEligible(Room room, Set<UUID> excluded) {
-        if (participants.all(room.id()).stream().noneMatch(p -> p.active() && !excluded.contains(p.id())))
-            throw new Rejection(RejectionCode.NO_ELIGIBLE);
+    private void requireSomeoneEligible(Room room, Stage stage, Set<UUID> excluded) {
+        var teamList = teams.all(room.id());
+        var eligible = stages.eligible(stage);
+        if (participants.all(room.id()).stream().noneMatch(p -> TeamService.blocked(room, stage, p, teamList, eligible, excluded) == null))
+            throw new Rejection(RejectionCode.NO_ELIGIBLE, "No eligible contestants can buzz");
+    }
+
+    private boolean advanceQueue(Change change, Attempt attempt, int afterPosition) {
+        var active = participants.all(change.room().id()).stream().filter(Participant::active).map(Participant::id)
+                .collect(java.util.stream.Collectors.toSet());
+        var next = rounds.queue(attempt.id()).stream()
+                .filter(b -> b.position() > afterPosition && active.contains(b.participantId())).findFirst();
+        if (next.isEmpty()) {
+            rooms.saveTimer(change.room().id(), null);
+            return false;
+        }
+        rounds.answer(attempt.id(), next.get().position());
+        answerTimer(change);
+        return true;
+    }
+
+    private void answerTimer(Change change) {
+        rooms.saveTimer(change.room().id(), Timer.start(Timer.ANSWER, change.room().answerSeconds(), change.now()));
     }
 }

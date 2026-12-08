@@ -76,10 +76,11 @@ public class SessionService {
 
     private Optional<Session> find(String tokenHash, UUID roomId, Role role) {
         return jdbc.sql("""
-                SELECT participant_id FROM sessions
+                SELECT participant_id, audit_id FROM sessions
                 WHERE token_hash = ? AND room_id = ? AND role = ? AND revoked_at IS NULL AND expires_at > ?""")
                 .param(tokenHash).param(roomId).param(role.name()).param(time(clock.instant()))
-                .query((rs, i) -> new Session(tokenHash, roomId, role, rs.getObject("participant_id", UUID.class)))
+                .query((rs, i) -> new Session(tokenHash, roomId, role, rs.getObject("participant_id", UUID.class),
+                        rs.getObject("audit_id", UUID.class)))
                 .optional();
     }
 

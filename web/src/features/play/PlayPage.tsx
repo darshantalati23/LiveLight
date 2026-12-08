@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useParams } from 'react-router'
 import { Button, Check, Dialog, StandingsList } from '../../components/ui'
+import { useToast } from '../../components/Toasts'
+import { describeRejection } from '../../domain/messages'
 import { activeParticipants, contestantIdOf, isTeamEvent, participantById, scoresHidden, standings, teamById } from '../../domain/selectors'
 import type { Room } from '../../domain/types'
 import { Connecting, Missing, useTitle } from '../../app/Shell'
@@ -30,9 +32,11 @@ function beep(frequency: number) {
 export function PlayPage() {
   const code = normaliseCode(useParams().code ?? '')
   const { room, link, me, refused, send } = useConnection(code, 'participant')
+  const toast = useToast()
   const [pending, setPending] = useState(false)
   const [rejection, setRejection] = useState<ViewInput['rejection']>(null)
   const [more, setMore] = useState(false)
+  const [teamBusy, setTeamBusy] = useState(false)
   const [sound, setSound] = useStored('sound', false)
   const [vibrate, setVibrate] = useStored('vibrate', false)
   const now = useNow(!!room?.timer?.endsAt)
@@ -89,9 +93,28 @@ export function PlayPage() {
     </Button>
   )
 
+  const teamPicker = room.myEligibility?.selfSelectTeams && (
+    <label className="small">
+      Your team
+      <select className="select select--sm" value={participant.teamId ?? ''} disabled={teamBusy || link !== 'online'}
+        onChange={async (event) => {
+          setTeamBusy(true)
+          try {
+            const result = await send({ type: 'team.select', teamId: event.target.value })
+            if (!result.ok) toast({ tone: 'stop', title: describeRejection(result.code, result.detail) })
+          } finally {
+            setTeamBusy(false)
+          }
+        }}>
+        <option value="" disabled>Choose a team</option>
+        {room.teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+      </select>
+    </label>
+  )
+
   return (
     <main className="phone-page">
-      <ParticipantScreen view={view} onBuzz={buzz} onMore={() => setMore(true)} action={readyButton} />
+      <ParticipantScreen view={view} onBuzz={buzz} onMore={() => setMore(true)} action={<>{teamPicker}{readyButton}</>} />
       <Dialog title="Standings & settings" open={more} onClose={() => setMore(false)}>
         <PlayerDetails room={room} me={participant.id} />
         <h3>This phone</h3>

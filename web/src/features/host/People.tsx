@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Button, Dialog, Empty, Field, ParticipantStatusLabel } from '../../components/ui'
 import { activeParticipants, connectedCount, isTeamEvent, pendingParticipants, teamById } from '../../domain/selectors'
 import type { Participant, TeamPolicy } from '../../domain/types'
+import { isDemo } from '../../services/mode'
 import { useHost } from './context'
 
 type Filter = 'all' | 'pending' | 'trouble' | 'unassigned'
@@ -54,7 +55,7 @@ function ManageDialog({ participant, onClose }: { participant: Participant | nul
               </Field>
             </form>
           )}
-          {isTeamEvent(room) && can('teams') && (
+          {isTeamEvent(room) && can('teams') && (isDemo || !room.startedAt) && (
             <Field label="Team">
               {() => <TeamSelect label="Team" value={participant.teamId} onChange={(teamId) => void send({ type: 'participant.team', ids: [participant.id], teamId })} />}
             </Field>
@@ -139,7 +140,7 @@ export function PeopleTable({ compact }: { compact?: boolean }) {
       {picked.length > 0 && (
         <div className="people__bulk" role="toolbar" aria-label="Actions for selected">
           <strong>{picked.length} selected</strong>
-          {team && can('teams') && (
+          {team && can('teams') && (isDemo || !room.startedAt) && (
             <select
               className="select select--sm people__filter"
               aria-label="Move selected to team"
@@ -204,7 +205,7 @@ export function PeopleTable({ compact }: { compact?: boolean }) {
                 </td>
                 {team && (
                   <td>
-                    {!compact && can('teams') ? (
+                    {!compact && can('teams') && (isDemo || !room.startedAt) ? (
                       <TeamSelect label={`Team for ${p.name}`} value={p.teamId} onChange={(teamId) => void send({ type: 'participant.team', ids: [p.id], teamId })} />
                     ) : (
                       (teamById(room, p.teamId)?.name ?? '—')
@@ -261,12 +262,13 @@ export function ReadinessLine() {
 export function TeamsManager() {
   const { room, send, can } = useHost()
   const [name, setName] = useState('')
-  const editable = can('teams')
-  const members = (id: string) => activeParticipants(room).filter((p) => p.teamId === id)
+  const editable = can('teams') && (isDemo || (!room.startedAt && !room.round.id))
+  const roles = can('teams') && (isDemo || !room.round.id)
+  const members = (id: string) => room.participants.filter((p) => p.status !== 'removed' && p.teamId === id)
   const unassigned = activeParticipants(room).filter((p) => !p.teamId)
   return (
     <div className="stack">
-      {can('settings') && (
+      {isDemo && can('settings') && (
         <Field label="Who may buzz">
           {(p) => (
             <select {...p} className="select select--sm" value={room.config.teamPolicy} onChange={(e) => void send({ type: 'config.update', patch: { teamPolicy: e.target.value as TeamPolicy } })}>
@@ -289,24 +291,33 @@ export function TeamsManager() {
               <h4>{t.name}</h4>
               <span className="row">
                 <span className="small muted">{members(t.id).length} players</span>
-                {editable && members(t.id).length === 0 && (
+                {editable && !room.participants.some((p) => p.teamId === t.id) && (
                   <Button size="sm" variant="quiet" onClick={() => void send({ type: 'team.remove', id: t.id })}>Delete</Button>
                 )}
               </span>
             </div>
             <p className="small muted">{members(t.id).map((p) => p.name).join(', ') || 'No players yet'}</p>
-            {editable && members(t.id).length > 0 && (
+            {editable && !isDemo && <form className="row" onSubmit={(event) => {
+              event.preventDefault()
+              const input = new FormData(event.currentTarget).get('name')
+              if (typeof input === 'string' && input.trim() !== t.name) void send({ type: 'team.rename', id: t.id, name: input })
+            }}>
+              <input key={t.name} className="input input--sm" name="name" defaultValue={t.name} maxLength={24} aria-label={`Name for ${t.name}`} required />
+              <Button size="sm" type="submit">Rename</Button>
+            </form>}
+            {roles && members(t.id).length > 0 && (
               <div className="teams__roles">
                 {(['captain', ...(room.config.teamPolicy === 'selected' ? ['selected'] : [])] as const).map((role) => (
                   <label key={role} className="small">
                     {role === 'captain' ? 'Captain' : 'Buzzing now'}
                     <select
                       className="select select--sm"
+                      aria-label={`${role === 'captain' ? 'Captain' : 'Selected player'} for ${t.name}`}
                       value={(role === 'captain' ? t.captainId : t.selectedId) ?? ''}
                       onChange={(e) => void send({ type: 'team.role', id: t.id, role: role as 'captain' | 'selected', participantId: e.target.value || null })}
                     >
                       <option value="">Not set</option>
-                      {members(t.id).map((p) => (
+                      {members(t.id).filter((p) => p.status === 'active' || p.status === 'suspended').map((p) => (
                         <option key={p.id} value={p.id}>{p.name}</option>
                       ))}
                     </select>

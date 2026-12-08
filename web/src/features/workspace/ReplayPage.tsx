@@ -15,6 +15,7 @@ const PHASE: Record<Phase, { label: string; tone: Tone }> = {
   lobby: { label: 'Waiting lobby', tone: 'off' },
   ready: { label: 'Buzzer closed', tone: 'off' },
   armed: { label: 'Buzzer open', tone: 'go' },
+  capturing: { label: 'Capturing buzzes', tone: 'go' },
   answering: { label: 'Answer needed', tone: 'hold' },
   resolved: { label: 'Round closed', tone: 'ink' },
   finished: { label: 'Finished', tone: 'ink' },

@@ -8,6 +8,7 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -60,10 +61,16 @@ public class RoomStore {
     }
 
     public Stage stage(UUID roomId) {
-        return jdbc.sql("SELECT * FROM stages WHERE room_id = ? ORDER BY ordinal LIMIT 1").param(roomId)
+        List<Stage> stages = stages(roomId);
+        return stages.stream().filter(s -> s.status() != Stage.Status.UPCOMING).reduce((a, b) -> b).orElse(stages.getFirst());
+    }
+
+    public List<Stage> stages(UUID roomId) {
+        return jdbc.sql("SELECT * FROM stages WHERE room_id = ? ORDER BY ordinal").param(roomId)
                 .query((rs, i) -> new Stage(rs.getObject("id", UUID.class), rs.getString("name"), rs.getInt("questions"),
-                        rs.getInt("points_correct"), rs.getInt("points_incorrect"), rs.getInt("points_partial")))
-                .single();
+                        rs.getInt("points_correct"), rs.getInt("points_incorrect"), rs.getInt("points_partial"),
+                        rs.getInt("ordinal"), Stage.Status.valueOf(rs.getString("status")), rs.getString("mode"),
+                        rs.getString("team_policy"), rs.getInt("capture_ms"), rs.getInt("qualify_count"))).list();
     }
 
     public void saveTimer(UUID roomId, Timer timer) {
@@ -92,6 +99,7 @@ public class RoomStore {
                 rs.getString("passcode_hash"), rs.getString("leaderboard"), rs.getBoolean("spectators"),
                 rs.getInt("question_seconds"), rs.getInt("answer_seconds"), rs.getString("recovery_key_hash"),
                 rs.getString("scene"), rs.getString("announcement"), rs.getBoolean("hide_scores"), timer,
-                instant(rs, "created_at"), instant(rs, "started_at"), instant(rs, "finished_at"));
+                instant(rs, "created_at"), instant(rs, "started_at"), instant(rs, "finished_at"),
+                rs.getString("participation"), rs.getBoolean("self_select_teams"));
     }
 }

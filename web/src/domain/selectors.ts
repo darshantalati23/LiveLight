@@ -99,6 +99,7 @@ export function contestantIds(room: Room): string[] {
 }
 
 export function standings(room: Room, options: StandingsOptions = {}): Standing[] {
+  if (options.stageId && room.stageBoards) return room.stageBoards[options.stageId] ?? []
   if (room.standings) return room.standings
   const totals = new Map<string, number>()
   for (const id of contestantIds(room)) totals.set(id, 0)
@@ -125,10 +126,9 @@ export function standings(room: Room, options: StandingsOptions = {}): Standing[
 
 /** Whether the room and players may see scores. The host always can. */
 export const scoresHidden = (room: Room) =>
-  room.phase !== 'finished' &&
-  (room.display.hideScores ||
-    room.config.leaderboard === 'hidden' ||
-    (room.config.leaderboard === 'between-rounds' && (room.phase === 'armed' || room.phase === 'answering')))
+  room.display.hideScores || room.display.scene === 'hidden' || (room.phase !== 'finished' &&
+  (room.config.leaderboard === 'hidden' ||
+    (room.config.leaderboard === 'between-rounds' && ['armed', 'capturing', 'answering'].includes(room.phase))))
 
 export const anyPoints = (room: Room) => (room.standings ? room.standings.some((s) => s.score !== 0) : room.scores.length > 0)
 
@@ -143,7 +143,7 @@ export const featuredBuzz = (room: Room): Buzz | undefined =>
 export function buzzLabel(room: Room, buzz: Buzz): { name: string; team: string | null } {
   const p = participantById(room, buzz.participantId)
   const name = p?.name ?? 'Removed player'
-  const team = isTeamEvent(room) ? (teamById(room, buzz.contestantId)?.name ?? null) : null
+  const team = isTeamEvent(room) ? (buzz.contestantName ?? teamById(room, buzz.contestantId)?.name ?? null) : null
   return { name, team }
 }
 
@@ -171,4 +171,4 @@ export const MODE_LABEL = { classic: 'Classic buzzer', ranked: 'Ranked buzzer', 
 export const questionLabel = (question: number, planned: number) =>
   question <= planned ? `Question ${question} of ${planned}` : `Question ${question} (${planned} planned)`
 
-export const hasMoreStages = (room: Room) => room.stages.some((s) => s.status === 'upcoming')
+export const hasMoreStages = (room: Room) => room.stages.slice(room.stages.findIndex((s) => s.id === room.activeStageId) + 1).some((s) => s.status === 'upcoming')

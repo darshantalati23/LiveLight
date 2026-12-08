@@ -1,5 +1,7 @@
 # 4. Arbitration in the database
 
+Phase 1 decision. [ADR 0011](0011-competition-invariants.md) extends the database constraints to Ranked and Rebound while retaining the room lock.
+
 **Context.** Many phones press at once and exactly one must win.
 
 **Options.** Java `synchronized` (breaks with two processes and forgets on restart); a Redis lock (a second source of truth, and locks can expire mid-work); PostgreSQL.

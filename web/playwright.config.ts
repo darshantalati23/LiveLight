@@ -2,7 +2,8 @@ import { defineConfig, devices } from '@playwright/test'
 
 // Needs a built server jar and an empty-able PostgreSQL database. See docs/testing.md.
 // --bypass-lock: Vite otherwise refuses two previews of one project.
-const desktop = devices['Desktop Chrome']
+const desktop = process.env.LIVELIGHT_BROWSER === 'firefox' ? devices['Desktop Firefox']
+  : process.env.LIVELIGHT_BROWSER === 'webkit' ? devices['Desktop Safari'] : devices['Desktop Chrome']
 
 export default defineConfig({
   testDir: 'e2e',

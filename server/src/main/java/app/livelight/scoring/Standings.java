@@ -15,22 +15,28 @@ public final class Standings {
     public record Row(UUID participantId, String name, long score, int rank, boolean tied) {
     }
 
+    public record Contestant(UUID id, String name) {}
+
     private Standings() {
     }
 
     public static List<Row> of(List<Participant> participants, List<ScoreEntry> entries) {
+        return rank(participants.stream().filter(Participant::competing).map(p -> new Contestant(p.id(), p.name())).toList(), entries);
+    }
+
+    public static List<Row> rank(List<Contestant> contestants, List<ScoreEntry> entries) {
         Map<UUID, Long> totals = new HashMap<>();
-        for (Participant p : participants) if (p.competing()) totals.put(p.id(), 0L);
-        for (ScoreEntry e : entries) totals.computeIfPresent(e.participantId(), (id, sum) -> sum + e.delta());
+        for (Contestant c : contestants) totals.put(c.id(), 0L);
+        for (ScoreEntry e : entries) totals.computeIfPresent(e.contestantId(), (id, sum) -> sum + e.delta());
         Map<Long, Integer> holders = new HashMap<>();
         totals.values().forEach(score -> holders.merge(score, 1, Integer::sum));
 
-        List<Participant> ranked = participants.stream().filter(Participant::competing)
-                .sorted(Comparator.comparingLong((Participant p) -> -totals.get(p.id()))
-                        .thenComparing(Participant::name, String.CASE_INSENSITIVE_ORDER))
+        List<Contestant> ranked = contestants.stream()
+                .sorted(Comparator.comparingLong((Contestant p) -> totals.get(p.id())).reversed()
+                        .thenComparing(Contestant::name, String.CASE_INSENSITIVE_ORDER).thenComparing(Contestant::id))
                 .toList();
         List<Row> rows = new ArrayList<>();
-        for (Participant p : ranked) {
+        for (Contestant p : ranked) {
             long score = totals.get(p.id());
             boolean sameAsAbove = !rows.isEmpty() && rows.getLast().score() == score;
             rows.add(new Row(p.id(), p.name(), score, sameAsAbove ? rows.getLast().rank() : rows.size() + 1, holders.get(score) > 1));

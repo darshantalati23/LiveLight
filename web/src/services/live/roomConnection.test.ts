@@ -116,6 +116,15 @@ describe('link', () => {
 })
 
 describe('commands', () => {
+  it('recovers a failed send without replaying the buzz', async () => {
+    goOnline()
+    vi.spyOn(FakeSocket.last, 'send').mockImplementationOnce(() => { throw new Error('Disconnected') })
+    expect(await connection.send(BUZZ)).toEqual({ ok: false, code: 'UNCONFIRMED' })
+    expect(connection.getState().link).toBe('offline')
+    vi.advanceTimersByTime(500)
+    goOnline()
+    expect(FakeSocket.last.sent).toHaveLength(0)
+  })
   it('answers only once this screen has the change', async () => {
     goOnline(1)
     const done = vi.fn()
@@ -174,7 +183,7 @@ describe('commands', () => {
 
   it('refuses commands only the demonstration has', async () => {
     goOnline()
-    expect(await connection.send({ type: 'team.create', name: 'Reds' })).toMatchObject({ ok: false })
+    expect(await connection.send({ type: 'config.update', patch: { lateJoin: true } })).toMatchObject({ ok: false })
     expect(FakeSocket.last.sent).toEqual([])
   })
 })

@@ -16,7 +16,9 @@ function now(room: Room): { tone: Tone; text: string } {
   if (room.phase === 'finished') return { tone: 'ink', text: 'The competition has finished' }
   if (room.paused) return { tone: 'hold', text: 'Paused' }
   if (room.phase === 'lobby') return { tone: 'off', text: 'Starting soon' }
+  if (activeStage(room).status === 'completed') return { tone: 'off', text: `${activeStage(room).name} is complete` }
   if (room.phase === 'armed') return { tone: 'go', text: `Question ${room.round.question}: buzzers are open` }
+  if (room.phase === 'capturing') return { tone: 'go', text: `Question ${room.round.question}: collecting buzzes` }
   if (room.phase === 'answering' && who) return { tone: 'hold', text: `${who.team ?? who.name} is answering` }
   if (room.phase === 'resolved' && who && buzz && (buzz.state === 'correct' || buzz.state === 'partial'))
     return { tone: 'go', text: `${who.team ?? who.name} answered question ${room.round.question}` }

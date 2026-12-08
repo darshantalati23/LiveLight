@@ -158,7 +158,8 @@ class LiveSocket extends TextWebSocketHandler {
         @Bean
         ServletServerContainerFactoryBean webSocketLimits() {
             var container = new ServletServerContainerFactoryBean();
-            container.setMaxTextMessageBufferSize(8 * 1024);
+            // A host can confirm a stage with up to 500 quoted contestant UUIDs in one command.
+            container.setMaxTextMessageBufferSize(24 * 1024);
             container.setMaxBinaryMessageBufferSize(1024);
             return container;
         }

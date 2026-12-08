@@ -2,18 +2,21 @@ package app.livelight.live;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import app.livelight.participant.Participant;
-import app.livelight.participant.Participant.Status;
+import app.livelight.participant.TeamService;
 import app.livelight.room.Room;
 import app.livelight.room.RoomEvents;
 import app.livelight.room.Stage;
 import app.livelight.room.Timer;
 import app.livelight.round.Attempt;
+import app.livelight.round.RoundStore;
 import app.livelight.scoring.ScoreEntry;
 import app.livelight.scoring.Standings;
 
@@ -26,14 +29,17 @@ public final class Views {
 
     /** One consistent read of everything the views need. */
     public record Snapshot(Room room, Stage stage, Attempt attempt, Set<UUID> excluded, List<Participant> participants,
-                           List<ScoreEntry> scores, List<RoomEvents.Event> events) {
+                           List<ScoreEntry> scores, List<RoomEvents.Event> events, List<TeamService.Team> teams,
+                           List<Stage> stages, Map<UUID, Set<UUID>> qualifiers, List<Attempt.Buzz> queue,
+                           List<RoundStore.Previous> previous) {
     }
 
     /** Who is connected right now. Lives in memory, not in the database. */
     public record Presence(boolean hostHere, Set<UUID> players) {
     }
 
-    public record BuzzView(UUID participantId, String name, long offsetMs, String state, Integer points) {
+    public record BuzzView(UUID id, UUID participantId, String name, UUID contestantId, String contestantName,
+                           long offsetMs, String state, Integer points, int position) {
     }
 
     public record RoundView(UUID id, int question, int attempt, boolean practice, String outcome, Long openedAt,
@@ -49,16 +55,20 @@ public final class Views {
     /** The part every role shares. `standings` is null while scores are hidden. */
     public record Game(String code, String name, String status, String phase, boolean paused, boolean locked, boolean hostAway,
                        String leaderboard, String stageName, int questions, RoundView round, TimerView timer,
-                       DisplayView display, List<Standings.Row> standings, long createdAt, Long startedAt, Long finishedAt) {
+                       DisplayView display, List<Standings.Row> standings, long createdAt, Long startedAt, Long finishedAt,
+                       String participation, UUID stageId, String mode, String stageStatus, List<Standings.Row> stageStandings) {
     }
 
-    public record Me(UUID id, String name, String status, boolean ready) {
+    public record TeamName(UUID id, String name) {}
+
+    public record Me(UUID id, String name, String status, boolean ready, UUID teamId, String teamName,
+                     String buzzBlocked, Integer queuePosition, boolean selfSelectTeams) {
     }
 
-    public record Person(UUID id, String name, boolean connected) {
+    public record Person(UUID id, String name, boolean connected, UUID teamId) {
     }
 
-    public record HostPerson(UUID id, String name, String status, boolean ready, boolean connected, long joinedAt) {
+    public record HostPerson(UUID id, String name, String status, boolean ready, boolean connected, long joinedAt, UUID teamId) {
     }
 
     public record Scoring(int correct, int incorrect, int partial) {
@@ -68,21 +78,24 @@ public final class Views {
                                boolean spectators, int questionSeconds, int answerSeconds, Scoring scoring) {
     }
 
-    public record Score(UUID id, long seq, UUID participantId, int question, int delta, String action, String note, long at, UUID reverses) {
+    public record Score(UUID id, long seq, UUID participantId, int question, int delta, String action, String note, long at, UUID reverses,
+                        UUID contestantId, UUID stageId, UUID roundId, UUID buzzId, UUID recordedBy) {
     }
 
     public record LogLine(long seq, long at, String kind, RoomEvents.Data data) {
     }
 
     /** For players. `buzzes` counts their own accepted presses. */
-    public record ParticipantView(Game game, Me me, long buzzes) {
+    public record ParticipantView(Game game, Me me, long buzzes, List<TeamName> teams) {
     }
 
     /** For the big screen and spectators. */
-    public record PublicView(Game game, List<Person> people) {
+    public record PublicView(Game game, List<Person> people, List<TeamName> teams) {
     }
 
-    public record HostView(Game game, HostSettings settings, List<HostPerson> people, List<Score> scores, List<LogLine> log) {
+    public record HostView(Game game, HostSettings settings, List<HostPerson> people, List<Score> scores, List<LogLine> log,
+                           List<TeamService.Team> teams, List<Stage> stages, Map<UUID, List<Standings.Row>> stageBoards,
+                           List<BuzzView> queue, List<RoundStore.Previous> previous, boolean selfSelectTeams, int eligibleCount) {
     }
 
     private Views() {
@@ -96,17 +109,23 @@ public final class Views {
                         r.questionSeconds(), r.answerSeconds(),
                         new Scoring(stage.pointsCorrect(), stage.pointsIncorrect(), stage.pointsPartial())),
                 s.participants().stream().map(p -> new HostPerson(p.id(), p.name(), lower(p.status()), p.ready(),
-                        presence.players().contains(p.id()), p.joinedAt())).toList(),
+                        presence.players().contains(p.id()), p.joinedAt(), p.teamId())).toList(),
                 s.scores().stream().map(e -> new Score(e.id(), e.seq(), e.participantId(), e.question(), e.delta(), e.action(),
-                        e.note(), e.at().toEpochMilli(), e.reversesId())).toList(),
+                        e.note(), e.at().toEpochMilli(), e.reversesId(), e.contestantId(), e.stageId(), e.roundId(), e.buzzId(), e.recordedBy())).toList(),
                 s.events().stream().filter(e -> e.kind() != RoomEvents.Kind.QUIET)
-                        .map(e -> new LogLine(e.seq(), e.at().toEpochMilli(), lower(e.kind()), e.data())).toList());
+                        .map(e -> new LogLine(e.seq(), e.at().toEpochMilli(), lower(e.kind()), e.data())).toList(),
+                s.teams(), s.stages(), s.stages().stream().filter(t -> t.status() != Stage.Status.UPCOMING)
+                        .collect(Collectors.toMap(Stage::id, t -> standings(s, t))),
+                s.queue().stream().map(b -> buzz(s, b, true)).toList(), s.previous(), r.selfSelectTeams(),
+                (int) s.participants().stream().filter(p -> blocked(s, p) == null)
+                        .map(p -> TeamService.contestant(r, p)).distinct().count());
     }
 
     static PublicView forPublic(Snapshot s, Presence presence) {
         return new PublicView(game(s, presence, scoresVisible(s), true),
                 s.participants().stream().filter(Participant::active)
-                        .map(p -> new Person(p.id(), p.name(), presence.players().contains(p.id()))).toList());
+                        .map(p -> new Person(p.id(), p.name(), presence.players().contains(p.id()), p.teamId())).toList(),
+                s.teams().stream().map(t -> new TeamName(t.id(), t.name())).toList());
     }
 
     static ParticipantView participant(Snapshot s, Presence presence, UUID id) {
@@ -115,15 +134,25 @@ public final class Views {
                 && id.equals(e.data().participantId());
         // Until approved, and after removal, a player learns nothing about the game.
         boolean inGame = me.competing();
+        UUID contestant = TeamService.contestant(s.room(), me);
+        Integer position = !inGame || contestant == null ? null : s.queue().stream().filter(b -> contestant.equals(b.contestantId()))
+                .map(Attempt.Buzz::position).findFirst().orElse(null);
+        boolean self = s.room().selfSelectTeams() && s.room().status() == Room.Status.LOBBY && s.attempt() == null
+                && me.status() != Participant.Status.REMOVED;
+        String reason = inGame ? blocked(s, me) : null;
+        if (reason == null && position != null) reason = s.room().teamPlay() ? "Your team has already buzzed" : "You have already buzzed";
         return new ParticipantView(game(s, presence, inGame && scoresVisible(s), inGame),
-                new Me(me.id(), me.name(), lower(me.status()), me.ready()), s.events().stream().filter(mine).count());
+                new Me(me.id(), me.name(), lower(me.status()), me.ready(), me.teamId(), teamName(s, me.teamId()), reason, position, self),
+                s.events().stream().filter(mine).count(),
+                self ? s.teams().stream().map(t -> new TeamName(t.id(), t.name())).toList() : List.of());
     }
 
     static boolean scoresVisible(Snapshot s) {
         Room r = s.room();
+        if (r.hideScores() || r.scene().equals("hidden")) return false;
         if (r.finished()) return true;
         boolean playing = s.attempt() != null && s.attempt().status() != Attempt.Status.RESOLVED;
-        return !r.hideScores() && !r.leaderboard().equals("hidden") && !(r.leaderboard().equals("between-rounds") && playing);
+        return !r.leaderboard().equals("hidden") && !(r.leaderboard().equals("between-rounds") && playing);
     }
 
     private static Game game(Snapshot s, Presence presence, boolean withScores, boolean withRound) {
@@ -131,27 +160,66 @@ public final class Views {
         Attempt a = s.attempt();
         String phase = RoomEvents.phase(r.status(), a == null ? null : a.status().name());
         Timer t = r.timer();
+        if (!withRound) {
+            return new Game(r.code(), r.name(), r.suspended() ? "suspended" : "open", "lobby", false, r.locked(),
+                    false, r.leaderboard(), "Waiting room", 1, new RoundView(null, 1, 1, false, null, null, List.of(), null),
+                    null, new DisplayView("auto", "", true), null, r.createdAt().toEpochMilli(), null, null,
+                    r.participation(), null, "classic", "upcoming", null);
+        }
         return new Game(r.code(), r.name(), r.suspended() ? "suspended" : r.finished() ? "finished" : "open", phase,
                 r.paused(), r.locked(), r.status() == Room.Status.LIVE && !presence.hostHere(), r.leaderboard(),
-                s.stage().name(), s.stage().questions(), withRound ? round(s, withScores) : new RoundView(null, 1, 1, false, null, null, List.of(), null),
+                s.stage().name(), s.stage().questions(), round(s, withScores),
                 t == null ? null : new TimerView(t.kind(), t.totalMs(), t.remainingMs(), millis(t.endsAt())),
-                new DisplayView(r.scene(), withRound ? r.announcement() : "", r.hideScores()),
-                withScores ? Standings.of(s.participants(), s.scores()) : null,
-                r.createdAt().toEpochMilli(), millis(r.startedAt()), millis(r.finishedAt()));
+                new DisplayView(r.scene(), r.announcement(), r.hideScores()),
+                withScores ? standings(s, null) : null,
+                r.createdAt().toEpochMilli(), millis(r.startedAt()), millis(r.finishedAt()), r.participation(), s.stage().id(),
+                s.stage().mode(), lower(s.stage().status()), withScores ? standings(s, s.stage()) : null);
     }
 
     private static RoundView round(Snapshot s, boolean withScores) {
         Attempt a = s.attempt();
         if (a == null) return new RoundView(null, s.room().questionNumber(), 1, false, null, null, List.of(), null);
-        BuzzView buzz = null;
-        if (a.buzz() != null) {
-            Attempt.Buzz b = a.buzz();
-            String name = s.participants().stream().filter(p -> p.id().equals(b.participantId())).map(Participant::name).findFirst().orElseThrow();
-            buzz = new BuzzView(b.participantId(), name, b.offsetMs(), Objects.requireNonNullElse(b.result(), "ANSWERING").toLowerCase(),
-                    withScores ? b.points() : null);
-        }
+        BuzzView buzz = a.buzz() == null ? null : buzz(s, a.buzz(), withScores);
         return new RoundView(a.id(), a.questionNumber(), a.number(), a.practice(), a.outcome() == null ? null : a.outcome().toLowerCase(),
                 a.openedAt().toEpochMilli(), List.copyOf(s.excluded()), buzz);
+    }
+
+    private static BuzzView buzz(Snapshot s, Attempt.Buzz b, boolean withScores) {
+        String name = s.participants().stream().filter(p -> p.id().equals(b.participantId())).map(Participant::name).findFirst().orElseThrow();
+        String contestantName = s.room().teamPlay() ? teamName(s, b.contestantId()) : name;
+        Attempt attempt = s.attempt();
+        boolean answering = attempt.status() == Attempt.Status.BUZZED && attempt.buzz().id().equals(b.id());
+        boolean skipped = attempt.status() == Attempt.Status.RESOLVED ||
+                (attempt.buzz() != null && attempt.buzz().position() > b.position());
+        String state = Objects.requireNonNullElse(b.result(), answering ? "ANSWERING" : skipped ? "SKIPPED" : "QUEUED").toLowerCase();
+        return new BuzzView(b.id(), b.participantId(), name, b.contestantId(), contestantName, b.offsetMs(), state,
+                withScores ? b.points() : null, b.position());
+    }
+
+    private static String blocked(Snapshot s, Participant p) {
+        return TeamService.blocked(s.room(), s.stage(), p, s.teams(), s.qualifiers().getOrDefault(s.stage().id(), Set.of()), s.excluded());
+    }
+
+    private static String teamName(Snapshot s, UUID id) {
+        return id == null ? null : TeamService.require(s.teams(), id).name();
+    }
+
+    private static List<Standings.Row> standings(Snapshot s, Stage stage) {
+        List<ScoreEntry> entries = stage == null ? s.scores() : s.scores().stream().filter(e -> stage.id().equals(e.stageId())).toList();
+        Set<UUID> scored = entries.stream().map(ScoreEntry::contestantId).collect(Collectors.toSet());
+        Set<UUID> occupied = s.participants().stream().filter(Participant::competing).map(Participant::teamId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        List<Standings.Contestant> contestants = s.room().teamPlay()
+                ? s.teams().stream().filter(t -> occupied.contains(t.id()) || scored.contains(t.id()))
+                        .map(t -> new Standings.Contestant(t.id(), t.name())).toList()
+                : s.participants().stream().filter(p -> p.competing()
+                                || (stage != null && stage.status() == Stage.Status.COMPLETED && scored.contains(p.id())))
+                        .map(p -> new Standings.Contestant(p.id(), p.name())).toList();
+        if (stage != null && stage.ordinal() > 1) {
+            Set<UUID> qualified = s.qualifiers().getOrDefault(stage.id(), Set.of());
+            contestants = contestants.stream().filter(c -> qualified.contains(c.id())).toList();
+        }
+        return Standings.rank(contestants, entries);
     }
 
     private static Long millis(Instant instant) {

@@ -43,7 +43,8 @@ export function resolveScene(room: Room): AutoScene {
   if (room.phase === 'finished') return 'podium'
   if (room.paused) return 'paused'
   if (room.phase === 'lobby') return 'join'
-  if (room.phase === 'armed') return 'armed'
+  if (room.phase === 'armed' || room.phase === 'capturing') return 'armed'
+  if (activeStage(room).status === 'completed') return 'stage'
   if (room.phase === 'answering') return 'winner'
   if (room.phase === 'resolved') return 'outcome'
   return 'stage'
@@ -131,7 +132,7 @@ export function DisplayScreen({ room, now, scene = resolveScene(room) }: { room:
         <div className="pj-center">
           <p className="pj-eyebrow">{MODE_LABEL[stage.mode]}</p>
           <h1 className="pj-title">{stage.name}</h1>
-          <p className="pj-sub">{room.startedAt ? questionLabel(room.round.question, stage.questions) : `${stage.questions} questions`}</p>
+          <p className="pj-sub">{stage.status === 'completed' ? 'Stage complete' : room.startedAt ? questionLabel(room.round.question, stage.questions) : `${stage.questions} questions`}</p>
         </div>
       )
       break
@@ -140,7 +141,7 @@ export function DisplayScreen({ room, now, scene = resolveScene(room) }: { room:
         <div className="pj-center">
           <p className="pj-eyebrow">{question}{room.round.attempt > 1 && ` · reopened`}</p>
           {timed ? <p className="pj-count">{formatClock(remaining)}</p> : <h1 className="pj-huge pj-go">Buzz</h1>}
-          <p className="pj-sub">{timed ? 'Buzzers are open' : 'Buzzers open'}</p>
+          <p className="pj-sub">{room.phase === 'capturing' ? 'Collecting buzzes' : timed ? 'Buzzers are open' : 'Buzzers open'}</p>
         </div>
       )
       break
@@ -148,7 +149,7 @@ export function DisplayScreen({ room, now, scene = resolveScene(room) }: { room:
       const who = buzz ? buzzLabel(room, buzz) : null
       body = who ? (
         <div className="pj-center pj-reveal" key={buzz!.participantId}>
-          <p className="pj-eyebrow">{question} · first to buzz</p>
+          <p className="pj-eyebrow">{question} · {(buzz?.position ?? 1) > 1 ? 'Next in line' : 'first to buzz'}</p>
           <h1 className="pj-winner">{who.team ?? who.name}</h1>
           {who.team && <p className="pj-sub">{who.name}</p>}
           {timed && <p className="pj-sub num">{formatClock(remaining)} to answer</p>}
@@ -163,7 +164,7 @@ export function DisplayScreen({ room, now, scene = resolveScene(room) }: { room:
       body = (
         <div className="pj-center">
           <p className="pj-eyebrow">{question}</p>
-          <h1 className="pj-winner">{won ? contestantName(room, buzz.contestantId) : { incorrect: 'Not correct', void: 'Attempt voided', unanswered: 'No buzz', correct: 'Correct', partial: 'Part marks' }[room.round.outcome ?? 'unanswered']}</h1>
+          <h1 className="pj-winner">{won ? buzzLabel(room, buzz).team ?? contestantName(room, buzz.contestantId) : { incorrect: 'Not correct', void: 'Attempt voided', unanswered: 'No buzz', correct: 'Correct', partial: 'Part marks', pass: 'Passed', exhausted: 'Queue exhausted' }[room.round.outcome ?? 'unanswered']}</h1>
           {won && <p className="pj-sub">{buzz.state === 'correct' ? 'Correct' : 'Part marks'} {!hideScores && buzz.points ? signed(buzz.points) : ''}</p>}
         </div>
       )

@@ -119,7 +119,12 @@ export function openRoomConnection(code: string, role: LiveRole, secrets: () => 
   function transmit(id: string, p: Pending) {
     clearTimeout(p.timer)
     p.timer = setTimeout(drop, ACK_TIMEOUT)
-    socket?.send(JSON.stringify({ v: 1, id, room: code, ...p.command }))
+    try {
+      socket?.send(JSON.stringify({ v: 1, id, room: code, ...p.command }))
+    } catch {
+      // The socket can close between the online snapshot and this send.
+      drop()
+    }
   }
 
   /** Nobody knows whether the server got it. The next snapshot will show. */
