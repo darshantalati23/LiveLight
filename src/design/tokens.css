@@ -1,0 +1,64 @@
+/*
+ * LiveLight "Signal Desk" tokens.
+ * Three signal colours carry state, like tally lamps: go (open / correct),
+ * hold (held / pending / answering), stop (closed / error / destructive).
+ * Everything else is paper and graphite.
+ */
+:root {
+  --paper: #f3f0e8;
+  --paper-sunk: #e8e4d8;
+  --paper-raised: #fcfbf8;
+  --ink: #17191c;
+  --ink-2: #3f434a;
+  --ink-3: #5c6169;
+  --rule: #d5d0c1;
+  --rule-strong: #8f897a;
+
+  --desk: #121418;
+  --desk-2: #1c1f24;
+  --desk-3: #2c3037;
+  --desk-ink: #f3f0e8;
+  --desk-ink-2: #b9b6ac;
+
+  --go: #c6f03b;
+  --go-text: #3b5a00;
+  --go-wash: #e9f6c0;
+  --hold: #ffb224;
+  --hold-text: #7a4800;
+  --hold-wash: #ffe8bd;
+  --stop: #c4331c;
+  --stop-text: #a22813;
+  --stop-wash: #f8dcd4;
+  --focus: #1d4ed8;
+
+  --font-ui: 'Archivo Variable', 'Helvetica Neue', Arial, sans-serif;
+  --font-code: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+
+  --t-xs: 0.75rem;
+  --t-s: 0.8125rem;
+  --t-m: 0.9375rem;
+  --t-l: 1.125rem;
+  --t-xl: 1.5rem;
+  --t-2xl: 2.125rem;
+  --t-3xl: 3rem;
+
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 64px;
+
+  --r-1: 3px;
+  --r-2: 6px;
+  --r-3: 10px;
+
+  --lift: 0 18px 48px rgb(18 20 24 / 0.26);
+  --key-depth: 4px;
+
+  --fast: 90ms;
+  --base: 160ms;
+  --slow: 420ms;
+}

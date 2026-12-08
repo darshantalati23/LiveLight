@@ -1,0 +1,13 @@
+.codeform { display: flex; gap: var(--s-2); }
+.codeform__input {
+  min-height: 60px;
+  min-width: 0;
+  font-family: var(--font-code);
+  font-weight: 600;
+  font-size: clamp(1.6rem, 7vw, 2.1rem);
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  border: 2px solid var(--ink);
+}
+.codeform__input::placeholder { color: var(--rule-strong); }
+.codeform .btn { min-height: 60px; min-width: 96px; }
