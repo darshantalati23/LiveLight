@@ -1,0 +1,114 @@
+package app.livelight;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import app.livelight.session.AttemptLimiter;
+import app.livelight.support.Browser;
+import app.livelight.support.Live;
+import app.livelight.support.ServerTest;
+
+/** What bounds the work strangers can cause, without stopping a real audience. */
+class LimitsTest extends ServerTest {
+
+    @Autowired
+    private ApplicationContext context;
+    @Autowired
+    private AttemptLimiter limiter;
+
+    /** 120 phones behind one address look the room up, join and connect at the same moment. */
+    @Test
+    void aHallSharingOneAddressGetsIn() throws Exception {
+        Game game = new Game(Map.of("capacity", 200, "passcode", "tiger"));
+        String hall = browser().address;
+        try (var threads = Executors.newFixedThreadPool(40)) {
+            List<Future<Integer>> joined = new ArrayList<>();
+            for (int i = 0; i < 120; i++) {
+                int n = i;
+                joined.add(threads.submit(() -> {
+                    Browser phone = browser();
+                    phone.address = hall;
+                    phone.get("/rooms/" + game.code);
+                    return phone.post("/rooms/" + game.code + "/participants", Map.of("name", "Player " + n, "passcode", "tiger")).status();
+                }));
+            }
+            for (var status : joined) assertThat(status.get()).isEqualTo(204);
+        }
+        assertThat(game.count("participants")).isEqualTo(120);
+    }
+
+    @Test
+    void tryingRandomCodesIsCutOffWithoutHidingRealRooms() {
+        Game game = new Game();
+        Browser scanner = browser();
+        Browser.Response last = null;
+        for (int i = 0; i < 301; i++) last = scanner.get("/rooms/00000");
+        assertThat(last.status()).isEqualTo(429);
+        assertThat(browser().get("/rooms/" + game.code).status()).isEqualTo(200);
+        assertThat(admin().get("/admin/limits").text()).contains("unknown room code").doesNotContain(scanner.address);
+    }
+
+    @Test
+    void aRoomRefusesAFloodOfWrongPasscodesFromManyAddresses() {
+        Game game = new Game(Map.of("passcode", "tiger"));
+        // 300 bcrypt comparisons would only slow the test down, so they are counted directly.
+        for (int i = 0; i < 300; i++) limiter.begin("passcode, one room", game.code, 300);
+        Browser.Response refused = browser().post("/rooms/" + game.code + "/participants", Map.of("name", "Asha", "passcode", "wrong"));
+        assertThat(refused.status()).isEqualTo(429);
+    }
+
+    @Test
+    void countersCannotFillTheMemory() {
+        Map<?, ?> counts = (Map<?, ?>) ReflectionTestUtils.getField(limiter, "counts");
+        for (int i = 0; i < 110_000; i++) limiter.begin("flood", "address " + i, 10);
+        assertThat(counts.size()).isLessThanOrEqualTo(100_100);
+        ReflectionTestUtils.invokeMethod(limiter, "forgetOldMinutes");
+        counts.clear();
+    }
+
+    @Test
+    void oneSessionCannotHoldEndlessConnections() {
+        Game game = new Game();
+        Browser asha = game.player("Asha");
+        List<Live> open = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            open.add(asha.live(game.code, "participant"));
+            open.getLast().first();
+        }
+        assertThat(asha.live(game.code, "participant").closeCode()).isEqualTo(4429);
+        // Somebody else is not affected, and a place is free again once a connection goes.
+        game.playing("Bilal").first();
+    }
+
+    @Test
+    void oversizedRequestsAreRefusedUnread() {
+        Browser.Response r = browser().post("/rooms", settings(Map.of("name", "x".repeat(70_000))));
+        assertThat(r.status()).isEqualTo(413);
+        Game game = new Game();
+        game.host.sendText("x".repeat(30_000));
+        assertThat(game.host.closeCode()).isEqualTo(1009);
+    }
+
+    @Test
+    void cleanUpRemovesWhatHasExpiredAndOnlyThat() {
+        Game old = new Game(), fresh = new Game();
+        jdbc.sql("UPDATE rooms SET expires_at = now() - interval '1 day' WHERE code = ?").param(old.code).update();
+        jdbc.sql("INSERT INTO account_codes VALUES ('expired', null, now() - interval '1 day'), ('valid', null, now() + interval '3650 days') ON CONFLICT DO NOTHING").update();
+        jdbc.sql("INSERT INTO audit_log (at, actor, action) VALUES (now() - interval '9999 days', 'x', 'ancient')").update();
+        ReflectionTestUtils.invokeMethod(context.getBean("roomService"), "deleteExpired");
+        assertThat(jdbc.sql("SELECT code FROM rooms WHERE code IN (?, ?)").param(old.code).param(fresh.code).query(String.class).list()).containsExactly(fresh.code);
+        assertThat(jdbc.sql("SELECT code_hash FROM account_codes WHERE code_hash IN ('expired', 'valid')").query(String.class).list()).containsExactly("valid");
+        assertThat(jdbc.sql("SELECT count(*) FROM audit_log WHERE action = 'ancient'").query(Long.class).single()).isZero();
+        jdbc.sql("DELETE FROM account_codes WHERE code_hash = 'valid'").update();
+    }
+}
