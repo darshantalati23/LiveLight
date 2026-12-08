@@ -20,7 +20,7 @@ LIVELIGHT_TEST_DB_URL=jdbc:postgresql://localhost:5432/livelight_test
 
 They never fall back to H2 or a mock: the row lock, the conditional update and the unique constraints are what is being tested.
 
-The browser tests start the real server jar (`./mvnw package -DskipTests` first) against `LIVELIGHT_DB_URL`, with `LIVELIGHT_DB_USER` and `LIVELIGHT_DB_PASSWORD`. They only add rooms.
+The browser tests start the real server jar (`./mvnw package -DskipTests` first) against `LIVELIGHT_DB_URL`, with `LIVELIGHT_DB_USER` and `LIVELIGHT_DB_PASSWORD`. They add rooms and accounts, including an administrator with a known password, so never point them at a database that is reachable by others.
 
 ## Where each rule is tested
 

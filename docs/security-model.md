@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Session token | 256 random bits, in a cookie | SHA-256 | Host 30 days, player 7 days; revocable |
 | Recovery key | 16 random characters (about 74 bits) | bcrypt | Until replaced or the room expires |
-| Room passcode | Chosen by the host | bcrypt | The room's life |
+| Room passcode | Chosen by the host | bcrypt, at a low cost so that a hall can join quickly | The room's life |
 | Account password | Chosen by its owner | bcrypt | Until changed |
 | Account session | 256 random bits, in a cookie | SHA-256 | 14 days; administration 1 hour after entering the password again |
 | Co-host invitation, account invitation, reset code | 256 random bits, after the `#` of a link | SHA-256 | One use. 24 hours for co-hosts, 7 days for accounts |
@@ -60,17 +60,18 @@ A hall full of phones often shares one address, so limits per address are genero
 | New rooms | 30 per address, 300 in all |
 | Unknown room codes | 300 per address |
 | Joining | 600 per room |
-| Wrong passcodes | 30 per address and room, 300 per room |
+| Wrong passcodes | 100 per address and room, 300 per room |
 | Wrong recovery keys | 10 per address and room, 60 per room |
 | Sign-in | 10 per address and email, 100 per email, 60 per address |
 | Registering, resets | 20 per address |
-| Administrator setup | 20 in all |
+| Password again, when signed in | 10 per account |
+| Administrator setup | 20 per address |
 | Accepting invitations | 30 per address |
 | Opening live screens | 5,000 per address |
 | Reports and downloads | 30 each per organiser, three at a time in all |
 | Replay moments | 300 per organiser |
 
-Also 40 commands in 10 seconds per connection; 10 connections per session, 300 public ones per room, 5,000 in all; 64 KB per request and 24 KB per message. Counters are in memory and have a size limit. nginx adds 50 API calls a second per address, with bursts of 1,000.
+Also 40 commands in 10 seconds per connection; 10 connections per session, 300 public ones per room, 5,000 in all with the last 1,000 kept for players; 64 KB per request and 24 KB per message. Counters are in memory and have a size limit; when it is reached, newcomers share one count per action. An IPv6 network (/64) counts as one address. nginx adds 100 API calls a second per address, with bursts of 3,000.
 
 ## In the browser
 
@@ -100,6 +101,7 @@ No tracking, advertising or email. The same facts are shown to visitors at `/pri
 - People who share an address, or who know an organiser's email, can use up some tries for a minute at a time. Anyone already signed in is unaffected.
 - Emails are not verified and there is no second factor. Whoever runs the site hands out invitations and resets, and must be sure who is asking.
 - Registration says when an email is already in use. With invitations on, only an invited person can see that.
+- Strangers can fill a room's 300 public places. A big screen opened in an organiser's own browser always gets in.
 - A co-host invitation works for whoever opens it first. Check the name in the crew list.
 - Backups are not encrypted.
 - A short passcode can be guessed from many addresses. It keeps out passers-by, not attackers.

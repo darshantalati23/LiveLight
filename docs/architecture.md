@@ -172,7 +172,7 @@ flowchart LR
   F --> M[One moment]
 ```
 
-A report always adds up to the ledger, because both are the same rows. Replay shows each correction at the time it was made. At most three reports are built at once, so they cannot take the connections a live room needs.
+A report always adds up to the ledger, because both are the same rows. Counts of right and wrong answers say what was judged, and an answer whose points were later undone is marked. Names are the current ones. A removed player leaves the overall standings but stays in the stages they finished and in the ledger. Replay shows each correction at the time it was made. At most three reports are built at once, so they cannot take the connections a live room needs.
 
 ## Publishing
 
