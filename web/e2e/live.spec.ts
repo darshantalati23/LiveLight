@@ -170,7 +170,9 @@ test('live team Rebound scores teams and records the captain who answered', asyn
   const meera = await device(browser, baseURL, 390)
   const aarav = await device(browser, baseURL, 390)
   const jay = await device(browser, baseURL, 360)
+  const rohan = await device(browser, baseURL, 390)
   const nisha = await device(browser, baseURL, 390)
+  const diya = await device(browser, baseURL, 360)
   const code = await createRoom(host, 'Team challenge', async () => {
     await host.getByRole('radio', { name: 'Teams', exact: true }).click()
     await host.getByText('Competition', { exact: true }).click()
@@ -181,9 +183,12 @@ test('live team Rebound scores teams and records the captain who answered', asyn
   })
   await Promise.all([
     join(meera, code, 'Meera', 'You can’t buzz'), join(aarav, code, 'Aarav', 'You can’t buzz'),
-    join(jay, code, 'Jay', 'You can’t buzz'), join(nisha, code, 'Nisha', 'You can’t buzz'),
+    join(jay, code, 'Jay', 'You can’t buzz'), join(rohan, code, 'Rohan', 'You can’t buzz'),
+    join(nisha, code, 'Nisha', 'You can’t buzz'), join(diya, code, 'Diya', 'You can’t buzz'),
   ])
-  for (const [player, team] of [[meera, 'Alpha'], [aarav, 'Alpha'], [jay, 'Beta'], [nisha, 'Gamma']] as const) {
+  for (const [player, team] of [
+    [meera, 'Alpha'], [aarav, 'Alpha'], [jay, 'Beta'], [rohan, 'Beta'], [nisha, 'Gamma'], [diya, 'Gamma'],
+  ] as const) {
     await player.getByLabel('Your team').selectOption({ label: team })
     await expect(player.locator('.phone__who')).toContainText(team)
   }
@@ -203,7 +208,7 @@ test('live team Rebound scores teams and records the captain who answered', asyn
   await buzz(jay).dispatchEvent('pointerdown', { button: 0 })
   await expect(host.locator('.nameplate__name')).toHaveText('Beta')
   await key(host, 'Correct').click()
-  for (const [player, score] of [[meera, '-5'], [aarav, '-5'], [jay, '10'], [nisha, '0']] as const)
+  for (const [player, score] of [[meera, '-5'], [aarav, '-5'], [jay, '10'], [rohan, '10'], [nisha, '0'], [diya, '0']] as const)
     await expect(player.locator('.phone__score')).toHaveText(score)
   await host.getByText('Score history (2)').click()
   await expect(host.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Meera')
