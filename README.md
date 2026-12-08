@@ -9,6 +9,7 @@ A browser-based buzzer and scoreboard for quizzes and live competitions. Phones 
 Needs Node 22.12 or newer.
 
 ```bash
+cd web
 npm install
 npm run dev        # http://localhost:5173
 npm test           # competition rules

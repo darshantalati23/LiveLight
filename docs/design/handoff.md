@@ -2,7 +2,7 @@
 
 ## The boundary
 
-UI code depends on [`CompetitionService`](../../src/services/competitionService.ts) and the types in [`domain/types.ts`](../../src/domain/types.ts). The binding is one line, `export const service = mockService` in `services/hooks.ts`.
+UI code depends on [`CompetitionService`](../../web/src/services/competitionService.ts) and the types in [`domain/types.ts`](../../web/src/domain/types.ts). The binding is one line, `export const service = mockService` in `services/hooks.ts`.
 
 Not yet behind that interface, and to be removed or replaced when the real client arrives:
 
@@ -52,7 +52,7 @@ The UI never applies a change optimistically.
 
 ## Rules engine
 
-[`domain/engine.ts`](../../src/domain/engine.ts) is `(room, command, actor, now) → result`, with no side effects. [`engine.test.ts`](../../src/domain/engine.test.ts) is the behavioural specification to port. `domain/selectors.ts` derives eligibility, standings and ranks.
+[`domain/engine.ts`](../../web/src/domain/engine.ts) is `(room, command, actor, now) → result`, with no side effects. [`engine.test.ts`](../../web/src/domain/engine.test.ts) is the behavioural specification to port. `domain/selectors.ts` derives eligibility, standings and ranks.
 
 ## Reusable components
 
