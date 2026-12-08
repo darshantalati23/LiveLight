@@ -1,10 +1,8 @@
-/**
- * Simulated contestants, so one person can rehearse a whole event. Mounted by
- * the host screen; delete this hook when a real backend is connected.
- */
+/** Simulated contestants, so one person can rehearse a whole event alone. Demonstration only. */
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { eligibleParticipants } from '../../domain/selectors'
 import type { Room } from '../../domain/types'
+import { useTimerExpiry } from './hooks'
 import { mockService } from './mockService'
 import { DEMO_NAMES, seeded } from './seed'
 import { getFaults, subscribe } from './store'
@@ -13,7 +11,14 @@ const TARGET = 12
 
 const as = (id: string, name: string) => ({ kind: 'participant' as const, id, name })
 
-export function useDemoPlayers(room: Room | null) {
+/** Mounted by the host screen in the demonstration. Shows nothing. */
+export function HostExtras({ room }: { room: Room }) {
+  useDemoPlayers(room)
+  useTimerExpiry(room)
+  return null
+}
+
+function useDemoPlayers(room: Room | null) {
   const faults = useSyncExternalStore(subscribe, getFaults)
   const code = room?.code
   const demoCount = room?.participants.filter((p) => p.demo).length ?? 0

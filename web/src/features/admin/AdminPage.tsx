@@ -10,7 +10,9 @@ import { Brand, Button, Check, Dialog, Empty, Field, Status } from '../../compon
 import { activeParticipants, connectedCount, MODE_LABEL } from '../../domain/selectors'
 import type { Room } from '../../domain/types'
 import { useTitle } from '../../app/Shell'
-import { service, useEvents, useStored } from '../../services/hooks'
+import { useStored } from '../../services/hooks'
+import { useEvents } from '../../services/mock/hooks'
+import { mockService } from '../../services/mock/mockService'
 import { subscribe } from '../../services/mock/store'
 import './admin.css'
 
@@ -71,7 +73,7 @@ function Rooms({ audit }: { audit: (text: string) => void }) {
     e.preventDefault()
     if (!room) return
     const suspended = room.status !== 'suspended'
-    const result = await service.send(room.code, { type: 'room.suspend', suspended }, { kind: 'admin', id: 'admin', name: 'Platform admin' })
+    const result = await mockService.send(room.code, { type: 'room.suspend', suspended }, { kind: 'admin', id: 'admin', name: 'Platform admin' })
     if (result.ok) {
       audit(`${suspended ? 'Suspended' : 'Restored'} room ${room.code}${reason ? `: ${reason}` : ''}`)
       toast({ tone: 'go', title: suspended ? 'Room suspended' : 'Room restored' })
@@ -156,13 +158,13 @@ function Rooms({ audit }: { audit: (text: string) => void }) {
 }
 
 function Settings({ audit }: { audit: (text: string) => void }) {
-  const platform = useSyncExternalStore(subscribe, service.platform)
+  const platform = useSyncExternalStore(subscribe, mockService.platform)
   const [draft, setDraft] = useState(platform)
   const toast = useToast()
   const changed = JSON.stringify(draft) !== JSON.stringify(platform)
   const save = (e: FormEvent) => {
     e.preventDefault()
-    service.setPlatform(draft)
+    mockService.setPlatform(draft)
     audit(`Settings changed: maintenance ${draft.maintenance ? 'on' : 'off'}, capacity ${draft.maxCapacity}, retention ${draft.retentionDays} days`)
     toast({ tone: 'go', title: 'Settings saved' })
   }
@@ -193,7 +195,7 @@ function Settings({ audit }: { audit: (text: string) => void }) {
 export function AdminPage() {
   const section = useParams().section ?? ''
   const events = useEvents()
-  const platform = useSyncExternalStore(subscribe, service.platform)
+  const platform = useSyncExternalStore(subscribe, mockService.platform)
   const [log, setLog] = useStored<Audit[]>('admin-audit', [])
   const audit = (text: string) => setLog((l) => [{ at: Date.now(), text }, ...l].slice(0, 100))
   useTitle('Platform console')

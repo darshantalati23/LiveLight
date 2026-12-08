@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { Link, NavLink } from 'react-router'
 import { Brand, buttonClass, Empty } from '../components/ui'
+import type { Link as LiveLink } from '../services/competitionService'
 
 export function useTitle(title: string) {
   useEffect(() => {
@@ -41,6 +42,15 @@ export function Missing({ title, children }: { title: string; children: ReactNod
       >
         {children}
       </Empty>
+    </Shell>
+  )
+}
+
+/** Shown until the server has sent the room for the first time. */
+export function Connecting({ link }: { link: LiveLink }) {
+  return (
+    <Shell narrow>
+      <p role="status">{link === 'offline' ? 'Can’t reach LiveLight. Trying again…' : 'Connecting…'}</p>
     </Shell>
   )
 }

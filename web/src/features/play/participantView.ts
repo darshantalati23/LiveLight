@@ -4,6 +4,7 @@
  */
 import {
   activeStage,
+  anyPoints,
   buzzLabel,
   contestantIdOf,
   contestantName,
@@ -12,15 +13,16 @@ import {
   ineligibilityReason,
   isTeamEvent,
   participantById,
+  scoresHidden,
   signed,
   standings,
   teamById,
   timerRemaining,
 } from '../../domain/selectors'
-import { REJECTIONS } from '../../domain/messages'
+import { rejection as describe } from '../../domain/messages'
 import type { RejectionCode, Room } from '../../domain/types'
 import type { Tone } from '../../components/ui'
-import type { Link } from '../../services/hooks'
+import type { Link } from '../../services/competitionService'
 
 export type BuzzerFace = 'idle' | 'live' | 'sending' | 'mine' | 'right' | 'locked' | 'nolink'
 
@@ -48,9 +50,13 @@ export interface ViewInput {
   link: Link
   /** A buzz sent but not yet answered by the server. */
   pending: boolean
-  rejection: { code: RejectionCode; question: number; attempt: number } | null
+  /** `openedAt` ties it to one opening of the buzzer, so it disappears with the next. */
+  rejection: { code: RejectionCode; openedAt: number | null } | null
   now: number
 }
+
+/** The press never counted, so the player may try again. Anything else is final for this opening. */
+const RETRY: RejectionCode[] = ['OFFLINE', 'UNCONFIRMED', 'SERVICE_UNAVAILABLE', 'SERVER_ERROR', 'RATE_LIMITED']
 
 type StatePart = Pick<ParticipantView, 'headline' | 'detail' | 'tone' | 'face' | 'faceLabel'>
 
@@ -73,7 +79,7 @@ function state({ room, participantId, link, pending, rejection }: ViewInput): St
   if (link === 'recovering')
     return part('Reconnecting…', 'Catching up on what happened while you were away.', 'hold', 'nolink', 'Wait')
   if (room.status === 'suspended')
-    return part('Event suspended', 'LiveLight administrators closed this room.', 'stop', 'locked', 'Closed')
+    return part('Event suspended', 'This room has been closed.', 'stop', 'locked', 'Closed')
   if (!me || me.status === 'removed')
     return part('You were removed', 'Speak to your host if you think this was a mistake.', 'stop', 'locked', 'Removed')
   if (me.status === 'pending')
@@ -117,11 +123,13 @@ function state({ room, participantId, link, pending, rejection }: ViewInput): St
     }
   }
 
-  if (rejection && rejection.question === round.question && rejection.attempt === round.attempt && phase !== 'resolved') {
+  if (rejection && rejection.openedAt === round.openedAt && RETRY.includes(rejection.code)) {
+    if (phase === 'armed') return part('Press again', 'Your last press didn’t get through. The buzzer is still open.', 'go', 'live', 'Buzz')
+  } else if (rejection && rejection.openedAt === round.openedAt && phase !== 'resolved') {
     const winner = rejection.code === 'BEATEN' ? featuredBuzz(room) : undefined
     return part(
       winner ? `${buzzLabel(room, winner).name} got in first` : 'Buzz not accepted',
-      winner ? REJECTIONS.BEATEN.next : `${REJECTIONS[rejection.code].title}. ${REJECTIONS[rejection.code].next}`,
+      winner ? describe('BEATEN').next : `${describe(rejection.code).title}. ${describe(rejection.code).next}`,
       'stop',
       'locked',
       'Locked',
@@ -167,11 +175,7 @@ export function participantView(input: ViewInput): ParticipantView {
   const { room, participantId, link, now } = input
   const me = participantById(room, participantId)
   const contestant = me ? contestantIdOf(room, me) : null
-  const hidden =
-    room.phase !== 'finished' &&
-    (room.display.hideScores ||
-      room.config.leaderboard === 'hidden' ||
-      (room.config.leaderboard === 'between-rounds' && (room.phase === 'armed' || room.phase === 'answering')))
+  const hidden = scoresHidden(room)
   const mine = contestant ? standings(room).find((s) => s.contestantId === contestant) : undefined
   const current = withHostAway(room, state(input))
   const timed = room.timer && current.tone !== 'off' && link === 'online'
@@ -191,7 +195,7 @@ export function participantView(input: ViewInput): ParticipantView {
           : `${room.stages.length > 1 ? `${activeStage(room).name} · ` : ''}Question ${room.round.question}${room.round.attempt > 1 ? ` · attempt ${room.round.attempt}` : ''}`,
     progress: timed ? timerRemaining(room, now) / room.timer!.totalMs : 1,
     score: hidden || !mine ? null : mine.score,
-    rank: hidden || !mine || room.scores.length === 0 ? null : `${mine.tied ? 'Joint ' : ''}${ordinal(mine.rank)}`,
+    rank: hidden || !mine || !anyPoints(room) ? null : `${mine.tied ? 'Joint ' : ''}${ordinal(mine.rank)}`,
     scoreNote: hidden ? 'Scores are hidden for now' : mine ? '' : 'No score yet',
   }
 }

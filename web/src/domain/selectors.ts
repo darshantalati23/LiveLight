@@ -1,5 +1,5 @@
 /** Pure derivations from a Room. Safe to reuse against server snapshots. */
-import type { Buzz, Participant, Room, ScoreEntry, Stage, Team } from './types'
+import type { Buzz, Participant, Room, ScoreEntry, Stage, Standing, Team } from './types'
 
 export const activeStage = (room: Room): Stage =>
   room.stages.find((s) => s.id === room.activeStageId) ?? room.stages[0]
@@ -87,16 +87,6 @@ export function ineligibilityReason(room: Room, participantId: string, reason: I
 export const eligibleParticipants = (room: Room) =>
   activeParticipants(room).filter((p) => ineligibility(room, p.id) === null)
 
-export interface Standing {
-  contestantId: string
-  name: string
-  score: number
-  /** Shared ranks: 1, 2, 2, 4. */
-  rank: number
-  tied: boolean
-  members: number
-}
-
 export interface StandingsOptions {
   stageId?: string
   /** Only count entries up to this log sequence number (replay). */
@@ -109,6 +99,7 @@ export function contestantIds(room: Room): string[] {
 }
 
 export function standings(room: Room, options: StandingsOptions = {}): Standing[] {
+  if (room.standings) return room.standings
   const totals = new Map<string, number>()
   for (const id of contestantIds(room)) totals.set(id, 0)
   for (const e of room.scores) {
@@ -131,6 +122,15 @@ export function standings(room: Room, options: StandingsOptions = {}): Standing[
     return { ...row, rank, tied }
   })
 }
+
+/** Whether the room and players may see scores. The host always can. */
+export const scoresHidden = (room: Room) =>
+  room.phase !== 'finished' &&
+  (room.display.hideScores ||
+    room.config.leaderboard === 'hidden' ||
+    (room.config.leaderboard === 'between-rounds' && (room.phase === 'armed' || room.phase === 'answering')))
+
+export const anyPoints = (room: Room) => (room.standings ? room.standings.some((s) => s.score !== 0) : room.scores.length > 0)
 
 export const answeringBuzz = (room: Room): Buzz | undefined =>
   room.round.buzzes.find((b) => b.state === 'answering')
@@ -171,4 +171,4 @@ export const MODE_LABEL = { classic: 'Classic buzzer', ranked: 'Ranked buzzer', 
 export const questionLabel = (question: number, planned: number) =>
   question <= planned ? `Question ${question} of ${planned}` : `Question ${question} (${planned} planned)`
 
-export const hasMoreStages =(room: Room) => room.stages.some((s) => s.status === 'upcoming')
+export const hasMoreStages = (room: Room) => room.stages.some((s) => s.status === 'upcoming')

@@ -1,10 +1,49 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { useToast } from '../../components/Toasts'
 import { Brand, Button, buttonClass, Check, CopyButton, joinUrl, Notice, Qr, Segmented } from '../../components/ui'
+import { rejection } from '../../domain/messages'
 import { activeParticipants, isTeamEvent, MODE_LABEL } from '../../domain/selectors'
+import { service } from '../../services/hooks'
 import { useHost } from './context'
 import { JoinDialog } from './JoinInfo'
 import { PeopleTable, ReadinessLine, TeamsManager } from './People'
+
+function RecoveryKey() {
+  const { room } = useHost()
+  const toast = useToast()
+  const [key, setKey] = useState(room.recoveryKey)
+  const [busy, setBusy] = useState(false)
+  const replace = async () => {
+    setBusy(true)
+    const result = await service.replaceRecoveryKey!(room.code)
+    setBusy(false)
+    if (result.ok) setKey(result.recoveryKey)
+    else toast({ tone: 'stop', title: rejection(result.code).title, text: rejection(result.code).next })
+  }
+  return (
+    <details className="lobby__recovery" open={!!service.replaceRecoveryKey && !!key}>
+      <summary>Recovery key</summary>
+      {key ? (
+        <>
+          <p className="small muted">
+            Write this down. It’s the only way back into this room from another browser.
+            {service.replaceRecoveryKey && ' It disappears when you leave this page.'}
+          </p>
+          <div className="row row--wrap">
+            <span className="code">{key}</span>
+            <CopyButton text={key} label="Copy" />
+          </div>
+        </>
+      ) : (
+        <p className="small muted">The key was shown when you created the room. Lost it? Make a new one; the old one stops working.</p>
+      )}
+      {service.replaceRecoveryKey && !key && (
+        <Button size="sm" disabled={busy} onClick={() => void replace()}>{busy ? 'Making a key…' : 'Make a new key'}</Button>
+      )}
+    </details>
+  )
+}
 
 export function Lobby() {
   const { room, send, can, isHost, link } = useHost()
@@ -52,16 +91,7 @@ export function Lobby() {
             onChange={(locked) => void send({ type: 'entries.lock', locked })}
           />
         )}
-        {isHost && (
-          <details className="lobby__recovery">
-            <summary>Recovery key</summary>
-            <p className="small muted">Write this down. It’s the only way back into this room if you lose this browser tab, and it can’t be reissued.</p>
-            <div className="row row--wrap">
-              <span className="code">{room.recoveryKey}</span>
-              <CopyButton text={room.recoveryKey} label="Copy" />
-            </div>
-          </details>
-        )}
+        {isHost && <RecoveryKey />}
       </section>
 
       <section className="lobby__roster" aria-label="Participants">
@@ -75,7 +105,7 @@ export function Lobby() {
 
         {can('rounds') && (
           <footer className="lobby__foot">
-            <Button icon="hand" disabled={count === 0} onClick={() => void send({ type: 'round.arm', practice: true })}>
+            <Button icon="hand" disabled={count === 0 || link !== 'online'} onClick={() => void send({ type: 'round.arm', practice: true })}>
               Practice round
             </Button>
             <span className="grow small muted">

@@ -1,68 +1,34 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { Room } from '../domain/types'
-import { mockService } from './mock/mockService'
-import { getFaults, subscribe } from './mock/store'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import type { Command } from '../domain/types'
+import type { CompetitionService, ConnectionState, LiveRole, Outcome, RoomConnection } from './competitionService'
 
-/** Swap this binding for the real client when the backend exists. */
-export const service = mockService
+/** Bound once by main.tsx, before anything renders. */
+export let service: CompetitionService
 
-export function useRoomSnapshot(code: string): Room | null {
-  return useSyncExternalStore(subscribe, () => service.getSnapshot(code))
+export function bindService(implementation: CompetitionService) {
+  service = implementation
 }
 
-export function useEvents(): Room[] {
-  const version = useSyncExternalStore(subscribe, () =>
-    service
-      .listEvents()
-      .map((r) => `${r.code}:${r.seq}:${r.status}:${r.participants.map((p) => `${p.connection[0]}${p.status[0]}`).join('')}`)
-      .join(),
-  )
-  const [events, setEvents] = useState(() => service.listEvents())
-  useEffect(() => setEvents(service.listEvents()), [version])
-  return events
-}
+const CONNECTING: ConnectionState = { room: null, link: 'recovering', me: null, refused: null }
+const nothing = () => () => {}
 
-export type Link = 'online' | 'offline' | 'recovering'
-
-const subscribeNetwork = (cb: () => void) => {
-  window.addEventListener('online', cb)
-  window.addEventListener('offline', cb)
-  const unsubscribe = subscribe(cb)
-  return () => {
-    window.removeEventListener('online', cb)
-    window.removeEventListener('offline', cb)
-    unsubscribe()
-  }
-}
-
-/** This client's link to the authority, including the recovery step. */
-export function useLink(clientId: string, role: 'host' | 'other' = 'other'): Link {
-  const down = useSyncExternalStore(subscribeNetwork, () => {
-    const f = getFaults()
-    return !navigator.onLine || f.serviceDown || f.offline.includes(clientId) || (role === 'host' && f.hostOffline)
-  })
-  const [recovering, setRecovering] = useState(false)
-  const was = useRef(down)
+/** Opens a live connection for as long as the screen is shown. */
+export function useConnection(code: string, role: LiveRole, token?: string) {
+  const [connection, setConnection] = useState<RoomConnection | null>(null)
   useEffect(() => {
-    if (was.current && !down) {
-      setRecovering(true)
-      const t = setTimeout(() => setRecovering(false), 1400)
-      was.current = down
-      return () => clearTimeout(t)
+    const opened = service.connect(code, role, token)
+    setConnection(opened)
+    return () => {
+      setConnection(null)
+      opened.close()
     }
-    was.current = down
-  }, [down])
-  if (down) return 'offline'
-  return recovering || was.current ? 'recovering' : 'online'
-}
-
-/** Live snapshot that freezes at the last known state while the link is down. */
-export function useRoom(code: string, clientId: string, role: 'host' | 'other' = 'other') {
-  const live = useRoomSnapshot(code)
-  const link = useLink(clientId, role)
-  const held = useRef(live)
-  if (link === 'online' || !held.current || held.current.code !== code) held.current = live
-  return { room: link === 'online' ? live : held.current, link }
+  }, [code, role, token])
+  const state = useSyncExternalStore(connection?.subscribe ?? nothing, () => connection?.getState() ?? CONNECTING)
+  const send = useCallback(
+    (command: Command): Promise<Outcome> => connection?.send(command) ?? Promise.resolve({ ok: false, code: 'OFFLINE' }),
+    [connection],
+  )
+  return { ...state, send }
 }
 
 export function useNow(active: boolean, interval = 100) {
@@ -74,31 +40,6 @@ export function useNow(active: boolean, interval = 100) {
     return () => clearInterval(t)
   }, [active, interval])
   return active ? now : Date.now()
-}
-
-/** The server owns expiry in production; here the host screen reports it. */
-export function useTimerExpiry(room: Room | null) {
-  const endsAt = room?.timer?.endsAt
-  const code = room?.code
-  useEffect(() => {
-    if (!endsAt || !code) return
-    const t = setTimeout(
-      () => void service.send(code, { type: 'timer.expire', endsAt }, { kind: 'system', id: 'sys', name: 'System' }),
-      Math.max(0, endsAt - Date.now()),
-    )
-    return () => clearTimeout(t)
-  }, [endsAt, code])
-}
-
-/** A per-tab identity, so two tabs can be two different players. */
-export function tabId(scope: string): string {
-  const key = `livelight:id:${scope}`
-  let id = sessionStorage.getItem(key)
-  if (!id) {
-    id = `p-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`
-    sessionStorage.setItem(key, id)
-  }
-  return id
 }
 
 export function useStored<T>(key: string, initial: T) {

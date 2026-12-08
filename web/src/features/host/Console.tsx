@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Brand, Button, Dialog, Segmented } from '../../components/ui'
 import { activeParticipants, activeStage, connectedCount, isTeamEvent, MODE_LABEL, pendingParticipants, questionLabel } from '../../domain/selectors'
 import type { Room } from '../../domain/types'
+import { isDemo } from '../../services/mode'
 import { useHost } from './context'
 import { Desk, isTyping } from './Desk'
 import { JoinDialog } from './JoinInfo'
@@ -95,9 +96,10 @@ export function Console() {
   const tabs: { value: Tab; label: string }[] = [
     { value: 'scores', label: 'Scores' },
     { value: 'people', label: pending ? `People (${pending})` : 'People' },
-    ...(room.stages.length > 1 || can('settings') ? [{ value: 'stages' as const, label: 'Stages' }] : []),
+    // The real server has one stage and one host.
+    ...(isDemo && (room.stages.length > 1 || can('settings')) ? [{ value: 'stages' as const, label: 'Stages' }] : []),
     ...(can('display') ? [{ value: 'screen' as const, label: 'Screen' }] : []),
-    ...(isHost ? [{ value: 'crew' as const, label: 'Crew' }] : []),
+    ...(isDemo && isHost ? [{ value: 'crew' as const, label: 'Crew' }] : []),
   ]
 
   return (

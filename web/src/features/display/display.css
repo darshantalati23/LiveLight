@@ -53,3 +53,4 @@
   .pj-join { flex-direction: column-reverse; gap: 4cqh; text-align: center; }
   .pj-join .qr { width: 34cqh !important; }
 }
+.display-page__link { position: absolute; left: var(--s-4); bottom: var(--s-8); padding: var(--s-2) var(--s-4); border-radius: var(--r-2); background: var(--desk-2); color: var(--desk-ink); }

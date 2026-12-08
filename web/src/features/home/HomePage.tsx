@@ -2,6 +2,7 @@ import { Link, useNavigate } from 'react-router'
 import { buttonClass, SignalBar } from '../../components/ui'
 import type { Tone } from '../../components/ui'
 import { Shell, useTitle } from '../../app/Shell'
+import { isDemo } from '../../services/mode'
 import { CodeForm } from '../join/CodeForm'
 import { PracticeBuzzer } from './PracticeBuzzer'
 import './home.css'
@@ -36,7 +37,7 @@ export function HomePage() {
           </section>
 
           <p className="small home__returning">
-            Hosted before? <Link to="/workspace">Your events</Link> · <Link to="/recover">Recover a guest event</Link>
+            Hosted before? <Link to="/workspace">Your events</Link> · <Link to="/recover">Recover an event</Link>
           </p>
         </div>
 
@@ -56,13 +57,13 @@ export function HomePage() {
         </ol>
       </section>
 
-      <footer className="home__foot small muted">
+      {isDemo && <footer className="home__foot small muted">
         <p>
-          Prototype: events live in this browser only. Demo room <Link to="/join/QUEST"><span className="code">QUEST</span></Link>, or{' '}
+          Demonstration: events live in this browser only. Demo room <Link to="/join/QUEST"><span className="code">QUEST</span></Link>, or{' '}
           <Link to="/host/QUEST">host it</Link>.
         </p>
         <p><Link to="/design">Design notes and screen gallery</Link></p>
-      </footer>
+      </footer>}
     </Shell>
   )
 }

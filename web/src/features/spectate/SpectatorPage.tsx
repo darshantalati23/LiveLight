@@ -2,12 +2,12 @@
 import { useParams } from 'react-router'
 import { Brand, SignalBar, StandingsList, Status } from '../../components/ui'
 import type { Tone } from '../../components/ui'
-import { activeStage, buzzLabel, featuredBuzz, hasMoreStages, isTeamEvent, MODE_LABEL, standings } from '../../domain/selectors'
+import { activeStage, anyPoints, buzzLabel, featuredBuzz, hasMoreStages, isTeamEvent, MODE_LABEL, scoresHidden, standings } from '../../domain/selectors'
 import type { Room } from '../../domain/types'
-import { Missing, useTitle } from '../../app/Shell'
-import { service, useRoom } from '../../services/hooks'
-import type { Link } from '../../services/hooks'
-import { normaliseCode } from '../../services/mock/mockService'
+import { Connecting, Missing, useTitle } from '../../app/Shell'
+import { useConnection } from '../../services/hooks'
+import type { Link } from '../../services/competitionService'
+import { normaliseCode } from '../../domain/roomCode'
 import './spectate.css'
 
 function now(room: Room): { tone: Tone; text: string } {
@@ -27,7 +27,6 @@ export function SpectatorScreen({ room, link }: { room: Room; link: Link }) {
   const stage = activeStage(room)
   const state = now(room)
   const finished = room.phase === 'finished'
-  const visible = finished || (!room.display.hideScores && room.config.leaderboard !== 'hidden' && !(room.config.leaderboard === 'between-rounds' && (room.phase === 'armed' || room.phase === 'answering')))
   const rows = standings(room)
 
   return (
@@ -56,9 +55,9 @@ export function SpectatorScreen({ room, link }: { room: Room; link: Link }) {
       )}
       <section>
         <h2>{finished ? 'Final results' : 'Standings'}</h2>
-        {!visible ? (
-          <p className="muted">Scores will be revealed after this round.</p>
-        ) : room.scores.length === 0 && !finished ? (
+        {scoresHidden(room) ? (
+          <p className="muted">The organiser will reveal the scores.</p>
+        ) : !anyPoints(room) && !finished ? (
           <p className="muted">No points yet. Standings appear after the first answer.</p>
         ) : (
           <StandingsList rows={rows} unit={isTeamEvent(room) ? 'team' : undefined} cut={!finished && hasMoreStages(room) ? stage.advance || undefined : undefined} />
@@ -71,12 +70,13 @@ export function SpectatorScreen({ room, link }: { room: Room; link: Link }) {
 
 export function SpectatorPage() {
   const code = normaliseCode(useParams().code ?? '')
-  const { room, link } = useRoom(code, 'spectator')
+  const { room, link, refused } = useConnection(code, 'spectator')
   useTitle(room ? `Watching ${room.config.name}` : 'Spectate')
-  if (!room || room.status === 'expired') return <Missing title="That event isn’t available">Check the code with the organiser.</Missing>
-  if (room.status === 'suspended') return <Missing title="This event has been suspended">It is no longer being shown.</Missing>
-  if (!room.config.spectators || !service.platform().features.spectators)
+  if (refused === 'SPECTATORS_OFF')
     return <Missing title="Spectating is switched off">The organiser hasn’t opened this event to an audience view.</Missing>
+  if (refused) return <Missing title="That event isn’t available">Check the code with the organiser.</Missing>
+  if (!room) return <Connecting link={link} />
+  if (room.status === 'suspended') return <Missing title="This event has been suspended">It is no longer being shown.</Missing>
   return (
     <main>
       <SpectatorScreen room={room} link={link} />

@@ -141,6 +141,7 @@ export function ScoresPanel() {
   const [adjusting, setAdjusting] = useState(false)
   const stage = activeStage(room)
   const rows = standings(room, scope === 'stage' ? { stageId: stage.id } : {})
+  const undoable = lastUndoable(room)
   const recent = [...room.log].reverse().slice(0, 5)
   return (
     <div className="stack">
@@ -155,7 +156,7 @@ export function ScoresPanel() {
       <div className="row row--wrap">
         {(can('award') || can('correct')) && <Button size="sm" onClick={() => setAdjusting(true)}>Adjust score</Button>}
         {can('correct') && (
-          <Button size="sm" icon="undo" disabled={!lastUndoable(room)} onClick={() => void send({ type: 'score.undo' })}>Undo last</Button>
+          <Button size="sm" icon="undo" disabled={!undoable} onClick={() => void send({ type: 'score.undo', entryId: undoable?.id })}>Undo last</Button>
         )}
       </div>
       {room.config.leaderboard === 'hidden' && <p className="small muted">Players can’t see scores until the end.</p>}

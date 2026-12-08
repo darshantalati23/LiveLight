@@ -1,8 +1,7 @@
 /**
  * Shared contract between the UI and whatever owns competition state.
- * In the prototype that owner is the local mock (src/services/mock); in
- * production it is the Spring Boot service. UI code imports only from here
- * and from services/competitionService.
+ * That owner is the Spring Boot server (src/services/live) or, in the
+ * demonstration, a simulation in this browser (src/services/mock).
  */
 
 export type Participation = 'individual' | 'team'
@@ -89,6 +88,8 @@ export type Phase = 'lobby' | 'ready' | 'armed' | 'answering' | 'resolved' | 'fi
 export type Outcome = 'correct' | 'incorrect' | 'partial' | 'void' | 'unanswered'
 
 export interface Round {
+  /** The server's id for this opening of the buzzer. Sent back with every press. */
+  id?: string
   question: number
   attempt: number
   openedAt: number | null
@@ -124,6 +125,16 @@ export interface ScoreEntry {
   at: number
   /** Id of the entry this one reverses. History is appended, never deleted. */
   reverses: string | null
+}
+
+export interface Standing {
+  contestantId: string
+  name: string
+  score: number
+  /** Shared ranks: 1, 2, 2, 4. */
+  rank: number
+  tied: boolean
+  members: number
 }
 
 export type LogKind = 'event' | 'round' | 'buzz' | 'judge' | 'score' | 'people' | 'connection'
@@ -207,11 +218,15 @@ export interface Room {
   round: Round
   timer: Timer | null
   scores: ScoreEntry[]
+  /** Ranked by the server, which does not send other roles the score history. */
+  standings?: Standing[]
+  /** How often this player has buzzed, when the log is not sent. */
+  myBuzzes?: number
   log: LogEntry[]
   display: DisplayState
   organizers: Organizer[]
   hostName: string
-  /** Lets a guest host reclaim the room. Never sent to other roles in production. */
+  /** Lets a guest host reclaim the room. The real server shows it once, so it is usually empty. */
   recoveryKey: string
   createdAt: number
   startedAt: number | null
@@ -247,15 +262,15 @@ export type Command =
   | { type: 'event.finish' }
   | { type: 'event.pause'; paused: boolean }
   | { type: 'round.arm'; practice?: boolean }
-  | { type: 'round.close' }
-  | { type: 'round.reopen' }
-  | { type: 'round.next' }
-  | { type: 'buzz'; participantId: string; question: number; attempt: number }
-  | { type: 'judge'; result: JudgeResult; participantId: string; question: number; attempt: number; points?: number }
+  | { type: 'round.close'; roundId?: string }
+  | { type: 'round.reopen'; roundId?: string }
+  | { type: 'round.next'; roundId?: string }
+  | { type: 'buzz'; roundId?: string; participantId: string; question: number; attempt: number }
+  | { type: 'judge'; roundId?: string; result: JudgeResult; participantId: string; question: number; attempt: number; points?: number }
   | { type: 'score.adjust'; contestantId: string; delta: number; action: 'bonus' | 'penalty' | 'correction'; note: string }
-  | { type: 'score.undo' }
+  | { type: 'score.undo'; entryId?: string }
   | { type: 'timer.start'; seconds: number; kind: Timer['kind'] }
-  | { type: 'timer.toggle' }
+  | { type: 'timer.toggle'; held?: boolean }
   | { type: 'timer.add'; seconds: number }
   | { type: 'timer.expire'; endsAt: number }
   | { type: 'stage.add'; name: string; mode: BuzzMode }
@@ -292,6 +307,15 @@ export type RejectionCode =
   | 'OFFLINE'
   | 'SERVICE_UNAVAILABLE'
   | 'MAINTENANCE'
+  | 'INVALID'
+  | 'BAD_RECOVERY_KEY'
+  | 'SPECTATORS_OFF'
+  | 'RATE_LIMITED'
+  | 'COMMAND_ID_CONFLICT'
+  | 'BAD_ORIGIN'
+  | 'SERVER_ERROR'
+  /** The link dropped before the answer came back. */
+  | 'UNCONFIRMED'
 
 export type CommandResult =
   | { ok: true; room: Room }

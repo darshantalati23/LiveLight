@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Field } from '../../components/ui'
-import { normaliseCode } from '../../services/mock/mockService'
+import { normaliseCode } from '../../domain/roomCode'
 import './join.css'
 
 export function CodeForm({ initial = '', busy, autoFocus, onSubmit }: { initial?: string; busy?: boolean; autoFocus?: boolean; onSubmit: (code: string) => void }) {

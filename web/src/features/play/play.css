@@ -97,3 +97,4 @@
 
 /* ---------- Standings and settings sheet ---------- */
 .sheet { width: min(520px, 100vw); max-width: 100vw; max-height: 80dvh; margin: auto auto 0; border-radius: var(--r-3) var(--r-3) 0 0; }
+.phone__action { margin-top: var(--s-4); }

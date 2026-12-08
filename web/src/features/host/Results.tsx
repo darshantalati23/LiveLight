@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { Brand, Button, buttonClass, SignalBar, StandingsList } from '../../components/ui'
 import { activeParticipants, isTeamEvent, standings } from '../../domain/selectors'
+import { isDemo } from '../../services/mode'
 import { download, fileSlug, standingsCsv } from '../workspace/exports'
 import { useHost } from './context'
 import { duration, ScoreHistory, ScoresPanel } from './panels'
@@ -34,11 +35,15 @@ export function Results() {
       </header>
 
       <div className="row row--wrap results__actions">
-        <Link className={buttonClass({ variant: 'primary' })} to={`/reports/${room.code}`}>Full report</Link>
-        <Link className={buttonClass()} to={`/replay/${room.code}`}>Replay</Link>
+        {isDemo && (
+          <>
+            <Link className={buttonClass({ variant: 'primary' })} to={`/reports/${room.code}`}>Full report</Link>
+            <Link className={buttonClass()} to={`/replay/${room.code}`}>Replay</Link>
+          </>
+        )}
         <Button icon="download" onClick={() => download(`${fileSlug(room)}-standings.csv`, standingsCsv(room), 'text/csv')}>Standings CSV</Button>
         <a className={buttonClass()} href={`/display/${room.code}`} target="_blank" rel="noreferrer">Podium on the big screen</a>
-        <Link className={buttonClass({ variant: 'quiet' })} to={`/create?from=${room.code}`}>Run it again</Link>
+        {isDemo && <Link className={buttonClass({ variant: 'quiet' })} to={`/create?from=${room.code}`}>Run it again</Link>}
       </div>
 
       <section className="section">

@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import type { FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router'
-import { Button, buttonClass, Empty, Field, Notice, Segmented, Status } from '../../components/ui'
+import { Link } from 'react-router'
+import { Button, buttonClass, Empty, Segmented, Status } from '../../components/ui'
 import { activeParticipants, MODE_LABEL } from '../../domain/selectors'
 import type { Room } from '../../domain/types'
 import { Shell, useTitle } from '../../app/Shell'
-import { service, useEvents, useStored } from '../../services/hooks'
-import { normaliseCode } from '../../services/mock/mockService'
+import { useStored } from '../../services/hooks'
+import { useEvents } from '../../services/mock/hooks'
+import { mockService } from '../../services/mock/mockService'
 import { download, eventJson, fileSlug, standingsCsv } from './exports'
 import { HistoryUnavailable, useHistoryDown } from './ReportPage'
 import './workspace.css'
@@ -15,6 +15,7 @@ type Group = 'all' | 'active' | 'upcoming' | 'completed'
 
 const groupOf = (r: Room): Exclude<Group, 'all'> => (r.status === 'finished' ? 'completed' : r.startedAt ? 'active' : 'upcoming')
 
+/** The demonstration's version of "Your events". The real one is HostedPage. */
 export function WorkspacePage() {
   const events = useEvents()
   const down = useHistoryDown()
@@ -51,7 +52,7 @@ export function WorkspacePage() {
         <p className="small muted">
           {registered
             ? 'Sign-in isn’t built. This previews a registered host’s history and templates, using demonstration events.'
-            : `Guest events live in this browser and are kept for ${service.platform().retentionDays} days after they finish. Keep each recovery key: a lost key can’t be reissued.`}
+            : `Guest events live in this browser and are kept for ${mockService.platform().retentionDays} days after they finish. Keep each recovery key: a lost key can’t be reissued.`}
         </p>
       </div>
 
@@ -158,48 +159,6 @@ export function WorkspacePage() {
           )}
         </>
       )}
-    </Shell>
-  )
-}
-
-export function RecoverPage() {
-  const navigate = useNavigate()
-  const [code, setCode] = useState('')
-  const [key, setKey] = useState('')
-  const [reason, setReason] = useState<'not-found' | 'bad-key' | 'expired' | null>(null)
-  const [busy, setBusy] = useState(false)
-  useTitle('Recover a guest event')
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    const result = await service.recover(code, key)
-    setBusy(false)
-    if (result.ok) navigate(`/host/${normaliseCode(code)}`)
-    else setReason(result.reason)
-  }
-
-  return (
-    <Shell narrow>
-      <form className="stack" onSubmit={submit} noValidate>
-        <h1>Recover a guest event</h1>
-        <p className="muted">You need the room code and the recovery key shown in the waiting lobby.</p>
-        {reason === 'expired' && (
-          <Notice tone="stop" role="alert" title="This event can’t be recovered">
-            Its retention period has ended and the room has been deleted.
-          </Notice>
-        )}
-        <Field label="Room code" error={reason === 'not-found' ? 'No event uses that code. Check it, or it may have been deleted.' : undefined}>
-          {(p) => <input {...p} className="input code" value={code} autoCapitalize="characters" onChange={(e) => { setReason(null); setCode(normaliseCode(e.target.value)) }} />}
-        </Field>
-        <Field label="Recovery key" error={reason === 'bad-key' ? 'That key doesn’t match this room. Without the right key the room can’t be reclaimed.' : undefined}>
-          {(p) => <input {...p} className="input code" value={key} autoComplete="off" placeholder="XXXX-XXXX-XXXX" onChange={(e) => { setReason(null); setKey(e.target.value.toUpperCase()) }} />}
-        </Field>
-        <Button type="submit" variant="primary" size="lg" disabled={busy || !code || !key}>
-          {busy ? 'Checking…' : 'Recover event'}
-        </Button>
-        <p className="small muted">Prototype: events exist only in the browser that created them. The expired demo room is PAST7.</p>
-      </form>
     </Shell>
   )
 }

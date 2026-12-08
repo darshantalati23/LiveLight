@@ -8,18 +8,12 @@ import { NotFoundPage } from './Shell'
 // Each role loads only its own screens: a phone never downloads the host desk.
 const CreatePage = lazy(() => import('../features/create/CreatePage').then((m) => ({ default: m.CreatePage })))
 const HostPage = lazy(() => import('../features/host/HostPage').then((m) => ({ default: m.HostPage })))
-const CohostPage = lazy(() => import('../features/host/HostPage').then((m) => ({ default: m.CohostPage })))
 const DisplayPage = lazy(() => import('../features/display/DisplayPage').then((m) => ({ default: m.DisplayPage })))
 const SpectatorPage = lazy(() => import('../features/spectate/SpectatorPage').then((m) => ({ default: m.SpectatorPage })))
-const WorkspacePage = lazy(() => import('../features/workspace/WorkspacePage').then((m) => ({ default: m.WorkspacePage })))
-const RecoverPage = lazy(() => import('../features/workspace/WorkspacePage').then((m) => ({ default: m.RecoverPage })))
-const ReportPage = lazy(() => import('../features/workspace/ReportPage').then((m) => ({ default: m.ReportPage })))
-const ReplayPage = lazy(() => import('../features/workspace/ReplayPage').then((m) => ({ default: m.ReplayPage })))
-const AdminPage = lazy(() => import('../features/admin/AdminPage').then((m) => ({ default: m.AdminPage })))
-const LabPage = lazy(() => import('../features/lab/LabPage').then((m) => ({ default: m.LabPage })))
-const ScenarioPage = import.meta.env.DEV
-  ? lazy(() => import('../features/dev/ScenarioPage').then((m) => ({ default: m.ScenarioPage })))
-  : null
+const HostedPage = lazy(() => import('../features/workspace/HostedPage').then((m) => ({ default: m.HostedPage })))
+const RecoverPage = lazy(() => import('../features/workspace/RecoverPage').then((m) => ({ default: m.RecoverPage })))
+// Inline for the same reason as in main.tsx.
+const DemoRoutes = import.meta.env.MODE === 'demo' ? lazy(() => import('./DemoRoutes').then((m) => ({ default: m.DemoRoutes }))) : null
 
 export function App() {
   const { pathname } = useLocation()
@@ -36,17 +30,11 @@ export function App() {
         <Route path="/play/:code" element={<PlayPage />} />
         <Route path="/create" element={<CreatePage />} />
         <Route path="/host/:code" element={<HostPage />} />
-        <Route path="/cohost/:code/:token" element={<CohostPage />} />
         <Route path="/display/:code" element={<DisplayPage />} />
         <Route path="/watch/:code" element={<SpectatorPage />} />
-        <Route path="/workspace" element={<WorkspacePage />} />
         <Route path="/recover" element={<RecoverPage />} />
-        <Route path="/reports/:code" element={<ReportPage />} />
-        <Route path="/replay/:code" element={<ReplayPage />} />
-        <Route path="/admin/:section?" element={<AdminPage />} />
-        <Route path="/design/:section?" element={<LabPage />} />
-        {ScenarioPage && <Route path="/dev/scenarios" element={<ScenarioPage />} />}
-        <Route path="*" element={<NotFoundPage />} />
+        {!DemoRoutes && <Route path="/workspace" element={<HostedPage />} />}
+        <Route path="*" element={DemoRoutes ? <DemoRoutes /> : <NotFoundPage />} />
       </Routes>
     </Suspense>
   )

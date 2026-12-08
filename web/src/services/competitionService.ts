@@ -1,19 +1,11 @@
 /**
- * The backend boundary. UI code depends on this interface only; the prototype
- * binds it to services/mock. A Spring Boot client implements the same shape with
- * REST for the first group and a WebSocket for the second.
+ * What the screens need from whoever owns the competition. Two implementations:
+ * services/live talks to the Spring Boot server; services/mock simulates one in
+ * this browser for the demonstration. main.tsx binds exactly one at start-up and
+ * there is no falling back from one to the other.
  */
-import type {
-  Actor,
-  Command,
-  CommandResult,
-  EventConfig,
-  PlatformConfig,
-  RejectionCode,
-  Room,
-  Stage,
-  Team,
-} from '../domain/types'
+import type { ComponentType } from 'react'
+import type { Command, EventConfig, RejectionCode, Room, Stage, Team } from '../domain/types'
 
 export interface CreateEventInput {
   config: EventConfig
@@ -32,23 +24,64 @@ export interface RoomPreview {
   spectators: boolean
   entriesOpen: boolean
   finished: boolean
+  /** This browser already has a player in the room. */
+  joined: boolean
 }
 
-export type Outcome<T> = ({ ok: true } & T) | { ok: false; code: RejectionCode }
+export interface HostedRoom {
+  code: string
+  name: string
+  status: 'lobby' | 'live' | 'finished'
+  createdAt: number
+  players: number
+}
+
+export interface JoinInput {
+  name: string
+  passcode: string
+  teamId: string | null
+}
+
+export type Failure = { ok: false; code: RejectionCode; detail?: string }
+export type Outcome<T = object> = ({ ok: true } & T) | Failure
+
+export type LiveRole = 'host' | 'participant' | 'display' | 'spectator'
+
+/** "recovering" means connected, but the latest state has not arrived yet. */
+export type Link = 'online' | 'offline' | 'recovering'
+
+export interface ConnectionState {
+  /** The last state the server confirmed. Null until the first one arrives. */
+  room: Room | null
+  link: Link
+  /** The player this connection belongs to. */
+  me: string | null
+  /** Set when there is no point in retrying. */
+  refused: 'UNAUTHORIZED' | 'NOT_FOUND' | 'EXPIRED' | 'SPECTATORS_OFF' | null
+}
+
+export interface RoomConnection {
+  getState(): ConnectionState
+  subscribe(listener: () => void): () => void
+  /** Never rejects: every failure comes back as a code. */
+  send(command: Command): Promise<Outcome>
+  close(): void
+}
 
 export interface CompetitionService {
-  // Request / response (REST)
-  createEvent(input: CreateEventInput): Promise<Outcome<{ code: string; recoveryKey: string }>>
+  maxCapacity(): number
+  createEvent(input: CreateEventInput): Promise<Outcome<{ code: string }>>
   preview(code: string): Promise<Outcome<{ preview: RoomPreview }>>
-  recover(code: string, key: string): Promise<{ ok: true } | { ok: false; reason: 'not-found' | 'bad-key' | 'expired' }>
-  listEvents(): Room[]
-  platform(): PlatformConfig
-  setPlatform(patch: Partial<PlatformConfig>): void
+  join(code: string, input: JoinInput): Promise<Outcome>
+  recover(code: string, key: string): Promise<Outcome>
+  /** `token` is a co-host invitation, which exists only in the demonstration. */
+  connect(code: string, role: LiveRole, token?: string): RoomConnection
 
-  // Live room (WebSocket)
-  send(code: string, command: Command, actor: Actor): Promise<CommandResult>
-  getSnapshot(code: string): Room | null
-  subscribe(listener: () => void): () => void
-  /** Best-effort notice that this client is going away. */
-  leave(code: string, participantId: string): void
+  /** Live only. */
+  hostedRooms?(): Promise<Outcome<{ rooms: HostedRoom[] }>>
+  replaceRecoveryKey?(code: string): Promise<Outcome<{ recoveryKey: string }>>
+
+  /** Demonstration only. */
+  template?(code: string): Room | null
+  HostExtras?: ComponentType<{ room: Room }>
 }

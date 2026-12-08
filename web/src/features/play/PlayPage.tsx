@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useParams } from 'react-router'
-import { Check, Dialog, StandingsList } from '../../components/ui'
-import { activeParticipants, contestantIdOf, isTeamEvent, participantById, standings, teamById } from '../../domain/selectors'
+import { Button, Check, Dialog, StandingsList } from '../../components/ui'
+import { activeParticipants, contestantIdOf, isTeamEvent, participantById, scoresHidden, standings, teamById } from '../../domain/selectors'
 import type { Room } from '../../domain/types'
-import { Missing, useTitle } from '../../app/Shell'
-import { service, tabId, useNow, useRoom, useStored } from '../../services/hooks'
-import { normaliseCode } from '../../services/mock/mockService'
+import { Connecting, Missing, useTitle } from '../../app/Shell'
+import { useConnection, useNow, useStored } from '../../services/hooks'
+import { normaliseCode } from '../../domain/roomCode'
 import { ParticipantScreen } from './ParticipantScreen'
 import { participantView } from './participantView'
 import type { ViewInput } from './participantView'
@@ -29,30 +29,18 @@ function beep(frequency: number) {
 
 export function PlayPage() {
   const code = normaliseCode(useParams().code ?? '')
-  const [me] = useState(() => tabId(code))
-  const { room, link } = useRoom(code, me)
+  const { room, link, me, refused, send } = useConnection(code, 'participant')
   const [pending, setPending] = useState(false)
   const [rejection, setRejection] = useState<ViewInput['rejection']>(null)
   const [more, setMore] = useState(false)
   const [sound, setSound] = useStored('sound', false)
   const [vibrate, setVibrate] = useStored('vibrate', false)
   const now = useNow(!!room?.timer?.endsAt)
-  const participant = room ? participantById(room, me) : undefined
-  const joined = !!participant
-  const name = participant?.name ?? 'Player'
+  const participant = room && me ? participantById(room, me) : undefined
   const inFlight = useRef(false)
   useTitle(room?.config.name ?? 'Play')
 
-  // Tell the server we're here, again after every reconnect, and when leaving.
-  useEffect(() => {
-    if (!joined || link !== 'online') return
-    void service.send(code, { type: 'presence', participantId: me, connection: 'connected' }, { kind: 'participant', id: me, name })
-    const leave = () => service.leave(code, me)
-    window.addEventListener('pagehide', leave)
-    return () => window.removeEventListener('pagehide', leave)
-  }, [joined, link, code, me, name])
-
-  const view = room && joined ? participantView({ room, participantId: me, link, pending, rejection, now }) : null
+  const view = room && me && participant ? participantView({ room, participantId: me, link, pending, rejection, now }) : null
 
   const live = view?.face === 'live'
   const won = view?.face === 'mine'
@@ -63,18 +51,22 @@ export function PlayPage() {
   }, [live, won, sound, vibrate])
 
   const buzz = useCallback(async () => {
-    if (!room || inFlight.current) return
+    if (!room || !me || inFlight.current) return
     inFlight.current = true
-    const { question, attempt } = room.round
+    const { id: roundId, question, attempt, openedAt } = room.round
     setPending(true)
     setRejection(null)
     if (vibrate) navigator.vibrate?.(35)
-    const result = await service.send(code, { type: 'buzz', participantId: me, question, attempt }, { kind: 'participant', id: me, name })
-    // A second press of an accepted buzz is not a failure worth showing.
-    if (!result.ok && result.code !== 'ALREADY_DONE') setRejection({ code: result.code, question, attempt })
-    setPending(false)
-    inFlight.current = false
-  }, [room, code, me, name, vibrate])
+    try {
+      const result = await send({ type: 'buzz', roundId, participantId: me, question, attempt })
+      // A second press of an accepted buzz is not a failure worth showing.
+      if (!result.ok && result.code !== 'ALREADY_DONE') setRejection({ code: result.code, openedAt })
+    } finally {
+      // Whatever happens, the buzzer must not stay stuck on "Sending".
+      setPending(false)
+      inFlight.current = false
+    }
+  }, [room, me, send, vibrate])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -86,14 +78,22 @@ export function PlayPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [live, more, buzz])
 
-  if (!room) return <Missing title="That event isn’t here">Check the code with your host. In this prototype, events exist only in the browser that created them.</Missing>
-  if (!view) return <Navigate to={`/join/${code}`} replace />
+  if (refused === 'UNAUTHORIZED') return <Navigate to={`/join/${code}`} replace />
+  if (refused) return <Missing title="That event isn’t here">Check the code with your host.</Missing>
+  if (!view || !room || !participant) return <Connecting link={link} />
+
+  // Lets the host see that this phone works and its owner is looking at it.
+  const readyButton = room.phase === 'lobby' && participant.status === 'active' && link === 'online' && (
+    <Button aria-pressed={participant.ready} icon={participant.ready ? 'check' : undefined} onClick={() => void send({ type: 'ready', participantId: participant.id, ready: !participant.ready })}>
+      {participant.ready ? 'Ready' : 'I’m ready'}
+    </Button>
+  )
 
   return (
     <main className="phone-page">
-      <ParticipantScreen view={view} onBuzz={buzz} onMore={() => setMore(true)} />
+      <ParticipantScreen view={view} onBuzz={buzz} onMore={() => setMore(true)} action={readyButton} />
       <Dialog title="Standings & settings" open={more} onClose={() => setMore(false)}>
-        <PlayerDetails room={room} me={me} hidden={view.score === null && view.scoreNote.startsWith('Scores')} />
+        <PlayerDetails room={room} me={participant.id} />
         <h3>This phone</h3>
         <Check label="Sound" hint="A short tone when the buzzer opens and when you’re first." checked={sound} onChange={setSound} />
         <Check label="Vibration" hint="Not every phone supports it." checked={vibrate} onChange={setVibrate} />
@@ -102,13 +102,13 @@ export function PlayPage() {
   )
 }
 
-function PlayerDetails({ room, me, hidden }: { room: Room; me: string; hidden: boolean }) {
+function PlayerDetails({ room, me }: { room: Room; me: string }) {
   const participant = participantById(room, me)!
   const team = teamById(room, participant.teamId)
-  const mine = room.log.filter((l) => l.kind === 'buzz' && l.participantId === me && !l.practice)
+  const buzzes = room.myBuzzes ?? room.log.filter((l) => l.kind === 'buzz' && l.participantId === me && !l.practice).length
   return (
     <>
-      {hidden ? (
+      {scoresHidden(room) ? (
         <p className="muted">Scores will be revealed when your host shows them.</p>
       ) : (
         <StandingsList rows={standings(room)} highlight={contestantIdOf(room, participant)} limit={10} />
@@ -130,7 +130,7 @@ function PlayerDetails({ room, me, hidden }: { room: Room; me: string; hidden: b
         </>
       )}
       <p className="small muted">
-        You have buzzed {mine.length} {mine.length === 1 ? 'time' : 'times'} in this event.
+        You have buzzed {buzzes} {buzzes === 1 ? 'time' : 'times'} in this event.
       </p>
     </>
   )

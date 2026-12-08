@@ -1,8 +1,9 @@
 import { apply, createRoom } from '../../domain/engine'
-import type { PlatformConfig, Room } from '../../domain/types'
-import type { CompetitionService } from '../competitionService'
+import { normaliseCode } from '../../domain/roomCode'
+import type { Actor, Command, CommandResult, PlatformConfig, Room } from '../../domain/types'
+import type { CreateEventInput, Outcome, RoomPreview } from '../competitionService'
 import { buildSeedRooms } from './seed'
-import { getFaults, read, setFaults, subscribe, withLock, write } from './store'
+import { getFaults, read, setFaults, withLock, write } from './store'
 
 const DEFAULT_PLATFORM: PlatformConfig = {
   maintenance: false,
@@ -19,8 +20,6 @@ const random = (length: number) => {
   return Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join('')
 }
 
-export const normaliseCode = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5)
-
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const index = () => read<string[]>('index', [])
@@ -36,7 +35,21 @@ export function seedIfEmpty() {
   buildSeedRooms(Date.now()).forEach(save)
 }
 
-export const mockService: CompetitionService = {
+/** Everything the simulation can do, including things the real server will not let a browser do. */
+interface MockBackend {
+  createEvent(input: CreateEventInput): Promise<Outcome<{ code: string }>>
+  preview(code: string): Promise<Outcome<{ preview: Omit<RoomPreview, 'joined'> }>>
+  recover(code: string, key: string): Promise<{ ok: true } | { ok: false; reason: 'not-found' | 'bad-key' | 'expired' }>
+  listEvents(): Room[]
+  platform(): PlatformConfig
+  setPlatform(patch: Partial<PlatformConfig>): void
+  send(code: string, command: Command, actor: Actor): Promise<CommandResult>
+  getSnapshot(code: string): Room | null
+  /** Best-effort notice that this client is going away. */
+  leave(code: string, participantId: string): void
+}
+
+export const mockService: MockBackend = {
   async createEvent(input) {
     await sleep(getFaults().latencyMs)
     if (getFaults().serviceDown) return { ok: false, code: 'SERVICE_UNAVAILABLE' }
@@ -54,7 +67,7 @@ export const mockService: CompetitionService = {
         now: Date.now(),
       }),
     )
-    return { ok: true, code, recoveryKey }
+    return { ok: true, code }
   },
 
   async preview(rawCode) {
@@ -133,7 +146,6 @@ export const mockService: CompetitionService = {
   },
 
   getSnapshot: (code) => load(code),
-  subscribe,
 
   leave(code, participantId) {
     const room = load(code)

@@ -3,11 +3,13 @@ import type { FormEvent, ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { Button, Check, Field, Notice, Segmented } from '../../components/ui'
 import { DEFAULT_CONFIG, DEFAULT_SCORING, makeStage } from '../../domain/engine'
-import { REJECTIONS } from '../../domain/messages'
+import { describeRejection } from '../../domain/messages'
 import { MODE_LABEL, signed } from '../../domain/selectors'
-import type { BuzzMode, EventConfig, LeaderboardVisibility, RejectionCode, ScoringRules, TeamPolicy } from '../../domain/types'
+import type { BuzzMode, EventConfig, LeaderboardVisibility, ScoringRules, TeamPolicy } from '../../domain/types'
 import { Shell, useTitle } from '../../app/Shell'
+import type { Failure } from '../../services/competitionService'
 import { service } from '../../services/hooks'
+import { isDemo } from '../../services/mode'
 import './create.css'
 
 interface StageDraft {
@@ -37,10 +39,11 @@ const BLANK: Draft = {
   questions: 10,
 }
 
-const DRAFT_KEY = 'livelight:draft'
+// Separate drafts: the demonstration offers teams and modes the real server does not.
+const DRAFT_KEY = isDemo ? 'livelight:draft' : 'livelight:live-draft'
 
 function initialDraft(from: string | null): Draft {
-  const room = from ? service.getSnapshot(from) : null
+  const room = from ? service.template?.(from) : null
   if (room) {
     const [first, ...rest] = room.stages
     return {
@@ -82,7 +85,7 @@ export function CreatePage() {
   const navigate = useNavigate()
   const [draft, setDraft] = useState(() => initialDraft(params.get('from')))
   const [nameError, setNameError] = useState('')
-  const [failure, setFailure] = useState<RejectionCode | null>(null)
+  const [failure, setFailure] = useState<Failure | null>(null)
   const [sending, setSending] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
   useTitle('Create a competition')
@@ -119,7 +122,7 @@ export function CreatePage() {
       hostName: 'Host',
     })
     setSending(false)
-    if (!result.ok) return setFailure(result.code)
+    if (!result.ok) return setFailure(result)
     sessionStorage.removeItem(DRAFT_KEY)
     navigate(`/host/${result.code}`)
   }
@@ -130,7 +133,7 @@ export function CreatePage() {
     ['Points', `${signed(effective.scoring.correct)} correct, ${effective.scoring.incorrect ? `${signed(effective.scoring.incorrect)} wrong` : 'no penalty'}`],
     ['Timers', [effective.config.questionSeconds && `${effective.config.questionSeconds} s to buzz`, effective.config.answerSeconds && `${effective.config.answerSeconds} s to answer`].filter(Boolean).join(', ') || 'Off'],
     ['Entry', [effective.config.passcode ? 'Passcode' : 'Code only', effective.config.requireApproval && 'approval', effective.config.lateJoin ? 'late joining' : 'no late joining'].filter(Boolean).join(', ')],
-    ['Stages', String(1 + effective.stages.length)],
+    ...(isDemo ? [['Stages', String(1 + effective.stages.length)] as [string, string]] : []),
   ]
 
   return (
@@ -151,8 +154,8 @@ export function CreatePage() {
       <form className="create" onSubmit={submit} noValidate>
         <div className="stack">
           {failure && (
-            <Notice tone="stop" role="alert" title={REJECTIONS[failure].title}>
-              {REJECTIONS[failure].next} What you typed is still here.
+            <Notice tone="stop" role="alert" title="The room wasn’t created">
+              {describeRejection(failure.code, failure.detail)} What you typed is still here.
             </Notice>
           )}
           <Field label="Event name" error={nameError || undefined}>
@@ -171,20 +174,22 @@ export function CreatePage() {
               />
             )}
           </Field>
-          <div className="field">
-            <span className="field__label">Who competes</span>
-            <div>
-              <Segmented
-                label="Who competes"
-                value={config.participation}
-                onChange={(participation) => setConfig({ participation })}
-                options={[
-                  { value: 'individual', label: 'Individuals' },
-                  { value: 'team', label: 'Teams' },
-                ]}
-              />
+          {isDemo && (
+            <div className="field">
+              <span className="field__label">Who competes</span>
+              <div>
+                <Segmented
+                  label="Who competes"
+                  value={config.participation}
+                  onChange={(participation) => setConfig({ participation })}
+                  options={[
+                    { value: 'individual', label: 'Individuals' },
+                    { value: 'team', label: 'Teams' },
+                  ]}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           {!advanced && (
             <div className="field">
@@ -207,7 +212,7 @@ export function CreatePage() {
           {advanced && (
             <div>
               <Group title="Competition" summary={`${MODE_LABEL[draft.mode]}, ${draft.questions} questions`}>
-                <Field label="Buzzer mode" hint={{ classic: 'First accepted press answers. Everyone else is locked out.', ranked: 'Presses are queued in server order, so a miss passes to the next.', rebound: 'After a wrong answer you reopen to those who haven’t tried.' }[draft.mode]}>
+                {isDemo && <Field label="Buzzer mode" hint={{ classic: 'First accepted press answers. Everyone else is locked out.', ranked: 'Presses are queued in server order, so a miss passes to the next.', rebound: 'After a wrong answer you reopen to those who haven’t tried.' }[draft.mode]}>
                   {(p) => (
                     <select {...p} className="select" value={draft.mode} onChange={(e) => set({ mode: e.target.value as BuzzMode })}>
                       {Object.entries(MODE_LABEL).map(([value, label]) => (
@@ -215,9 +220,9 @@ export function CreatePage() {
                       ))}
                     </select>
                   )}
-                </Field>
+                </Field>}
                 <Field label="Planned questions">{(p) => <NumberInput {...p} value={draft.questions} min={1} max={100} onChange={(questions) => set({ questions })} />}</Field>
-                <Field label="Participant capacity">{(p) => <NumberInput {...p} value={config.capacity} min={2} max={service.platform().maxCapacity} onChange={(capacity) => setConfig({ capacity })} />}</Field>
+                <Field label="Participant capacity">{(p) => <NumberInput {...p} value={config.capacity} min={2} max={service.maxCapacity()} onChange={(capacity) => setConfig({ capacity })} />}</Field>
                 {draft.mode === 'ranked' && (
                   <Field label="Capture window (seconds)" hint="How long after the first press others are still recorded.">
                     {(p) => <NumberInput {...p} value={config.captureWindowMs / 1000} min={1} max={15} onChange={(n) => setConfig({ captureWindowMs: n * 1000 })} />}
@@ -272,7 +277,7 @@ export function CreatePage() {
                 <Check label="Allow a read-only spectator view" checked={config.spectators} onChange={(spectators) => setConfig({ spectators })} />
               </Group>
 
-              <Group title="More stages" summary={draft.stages.length ? `${draft.stages.length} after the first` : 'Single stage'}>
+              {isDemo && <Group title="More stages" summary={draft.stages.length ? `${draft.stages.length} after the first` : 'Single stage'}>
                 {draft.stages.map((s, i) => (
                   <fieldset key={i} className="create__stage">
                     <legend>Stage {i + 2}</legend>
@@ -290,8 +295,8 @@ export function CreatePage() {
                     Add stage
                   </Button>
                 </div>
-              </Group>
-              <p className="small muted create__note">Co-hosts and moderators are invited from the host screen once the room exists.</p>
+              </Group>}
+              {isDemo && <p className="small muted create__note">Co-hosts and moderators are invited from the host screen once the room exists.</p>}
             </div>
           )}
         </div>

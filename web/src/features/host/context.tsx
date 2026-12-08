@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { Actor, Command, Permission, Room } from '../../domain/types'
-import type { Link } from '../../services/hooks'
+import type { Link } from '../../services/competitionService'
 
 export interface HostContextValue {
   room: Room

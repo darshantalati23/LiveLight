@@ -2,12 +2,11 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Button, buttonClass, Field, Notice } from '../../components/ui'
-import { REJECTIONS } from '../../domain/messages'
-import { participantById } from '../../domain/selectors'
+import { rejection, REJECTIONS } from '../../domain/messages'
 import type { RejectionCode } from '../../domain/types'
 import { Shell, useTitle } from '../../app/Shell'
-import { service, tabId } from '../../services/hooks'
-import { normaliseCode } from '../../services/mock/mockService'
+import { service } from '../../services/hooks'
+import { normaliseCode } from '../../domain/roomCode'
 import type { RoomPreview } from '../../services/competitionService'
 import { CodeForm } from './CodeForm'
 
@@ -28,18 +27,13 @@ export function JoinPage() {
     setPreview(null)
     setLookupError(null)
     if (!code) return
-    // Same tab, already joined: go straight back to the buzzer.
-    const existing = service.getSnapshot(code)
-    const mine = existing && participantById(existing, tabId(code))
-    if (mine && mine.status !== 'removed') {
-      navigate(`/play/${code}`, { replace: true })
-      return
-    }
     setChecking(true)
     const result = await service.preview(code)
     setChecking(false)
-    if (result.ok) setPreview(result.preview)
-    else setLookupError(result.code)
+    if (!result.ok) setLookupError(result.code)
+    // Already joined: go straight back to the buzzer.
+    else if (result.preview.joined) navigate(`/play/${code}`, { replace: true })
+    else setPreview(result.preview)
   }, [code, navigate])
 
   useEffect(() => void lookup(), [lookup])
@@ -50,18 +44,13 @@ export function JoinPage() {
     if (name.trim().length < 2) return setError('NAME_INVALID')
     setSending(true)
     setError(null)
-    const id = tabId(preview.code)
-    const result = await service.send(
-      preview.code,
-      { type: 'join', participantId: id, name, passcode, teamId: teamId || null },
-      { kind: 'participant', id, name },
-    )
+    const result = await service.join(preview.code, { name, passcode, teamId: teamId || null })
     setSending(false)
     if (result.ok) navigate(`/play/${preview.code}`)
     else setError(result.code)
   }
 
-  const fieldError = (...codes: RejectionCode[]) => (error && codes.includes(error) ? `${REJECTIONS[error].title}. ${REJECTIONS[error].next}` : undefined)
+  const fieldError = (...codes: RejectionCode[]) => (error && codes.includes(error) ? `${rejection(error).title}. ${rejection(error).next}` : undefined)
   const formError = error && !['NAME_TAKEN', 'NAME_INVALID', 'BAD_PASSCODE'].includes(error) ? error : null
   const closed = preview && (preview.finished || !preview.entriesOpen)
 
@@ -74,10 +63,10 @@ export function JoinPage() {
             <Notice
               tone="stop"
               role="alert"
-              title={REJECTIONS[lookupError].title}
+              title={rejection(lookupError).title}
               actions={lookupError === 'SERVICE_UNAVAILABLE' ? <Button size="sm" onClick={lookup}>Try again</Button> : undefined}
             >
-              {code} · {REJECTIONS[lookupError].next}
+              {code} · {rejection(lookupError).next}
             </Notice>
           )}
           <CodeForm key={code} initial={code} busy={checking} autoFocus onSubmit={(next) => (next === code ? void lookup() : navigate(`/join/${next}`))} />
@@ -109,8 +98,8 @@ export function JoinPage() {
           ) : (
             <>
               {formError && (
-                <Notice tone="stop" role="alert" title={REJECTIONS[formError].title}>
-                  {REJECTIONS[formError].next}
+                <Notice tone="stop" role="alert" title={rejection(formError).title}>
+                  {rejection(formError).next}
                 </Notice>
               )}
               <Field label="Your name" hint="Shown to the host and on the big screen." error={fieldError('NAME_TAKEN', 'NAME_INVALID')}>

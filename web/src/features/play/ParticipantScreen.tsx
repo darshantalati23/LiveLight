@@ -4,7 +4,7 @@ import { Buzzer } from './Buzzer'
 import type { ParticipantView } from './participantView'
 import './play.css'
 
-export function ParticipantScreen({ view, onBuzz, onMore, banner }: { view: ParticipantView; onBuzz?: () => void; onMore?: () => void; banner?: ReactNode }) {
+export function ParticipantScreen({ view, onBuzz, onMore, banner, action }: { view: ParticipantView; onBuzz?: () => void; onMore?: () => void; banner?: ReactNode; action?: ReactNode }) {
   return (
     <div className="phone on-desk" data-face={view.face}>
       <SignalBar tone={view.tone} progress={view.progress} segments={16} />
@@ -30,6 +30,7 @@ export function ParticipantScreen({ view, onBuzz, onMore, banner }: { view: Part
 
       <div className="phone__buzzer">
         <Buzzer face={view.face} label={view.faceLabel} onPress={onBuzz} />
+        {action && <div className="phone__action">{action}</div>}
       </div>
 
       <footer className="phone__foot">

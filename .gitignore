@@ -11,3 +11,4 @@ target/
 *.iml
 test-results/
 playwright-report/
+dist-demo/

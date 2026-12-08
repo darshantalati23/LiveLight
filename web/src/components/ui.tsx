@@ -3,7 +3,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Link } from 'react-router'
 import type { Connection, Participant } from '../domain/types'
-import type { Standing } from '../domain/selectors'
+import type { Standing } from '../domain/types'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
 

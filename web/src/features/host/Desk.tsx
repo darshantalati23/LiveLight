@@ -52,7 +52,7 @@ function TimerReadout() {
       <strong className="num" data-expired={remaining === 0 || undefined}>{formatClock(remaining)}</strong>
       {can('rounds') && remaining > 0 && (
         <span className="row">
-          <Button size="sm" variant="quiet" icon={timer.endsAt ? 'pause' : 'play'} aria-label={timer.endsAt ? 'Hold timer' : 'Run timer'} onClick={() => void send({ type: 'timer.toggle' })} />
+          <Button size="sm" variant="quiet" icon={timer.endsAt ? 'pause' : 'play'} aria-label={timer.endsAt ? 'Hold timer' : 'Run timer'} onClick={() => void send({ type: 'timer.toggle', held: !!timer.endsAt })} />
           <Button size="sm" variant="quiet" onClick={() => void send({ type: 'timer.add', seconds: 10 })}>+10 s</Button>
         </span>
       )}
@@ -193,10 +193,11 @@ function Deck({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () =
   const [custom, setCustom] = useState(false)
   const stage = activeStage(room)
   const buzz = featuredBuzz(room)
+  const undoable = lastUndoable(room)
   const offline = link !== 'online'
 
   const judge = (result: 'correct' | 'incorrect' | 'partial' | 'void', points?: number) => {
-    if (buzz) void send({ type: 'judge', result, points, participantId: buzz.participantId, question: room.round.question, attempt: room.round.attempt })
+    if (buzz) void send({ type: 'judge', roundId: room.round.id, result, points, participantId: buzz.participantId, question: room.round.question, attempt: room.round.attempt })
   }
 
   const pauseKey = can('rounds') && room.startedAt && (
@@ -219,7 +220,7 @@ function Deck({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () =
     }
   } else if (room.phase === 'armed') {
     if (can('rounds')) {
-      main = [<Key key="close" lead tone="ink" label="Close buzzer" detail="No answer" hint="A" disabled={offline} onClick={() => void send({ type: 'round.close' })} />]
+      main = [<Key key="close" lead tone="ink" label="Close buzzer" detail="No answer" hint="A" disabled={offline} onClick={() => void send({ type: 'round.close', roundId: room.round.id })} />]
       aside = [pauseKey]
     }
   } else if (room.phase === 'answering') {
@@ -241,7 +242,7 @@ function Deck({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () =
     const lastQuestion = !room.round.practice && room.round.question >= stage.questions
     if (can('rounds')) {
       const reopen = reopenable && (
-        <Key key="r" icon="reopen" lead={reopenFirst} tone={reopenFirst ? 'go' : undefined} label="Reopen buzzer" detail="Same question" hint="R" disabled={offline} onClick={() => void send({ type: 'round.reopen' })} />
+        <Key key="r" icon="reopen" lead={reopenFirst} tone={reopenFirst ? 'go' : undefined} label="Reopen buzzer" detail="Same question" hint="R" disabled={offline} onClick={() => void send({ type: 'round.reopen', roundId: room.round.id })} />
       )
       const next = (
         <Key
@@ -253,7 +254,7 @@ function Deck({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () =
           detail={room.round.practice ? 'Back to the real thing' : `Question ${room.round.question + 1}`}
           hint="N"
           disabled={offline}
-          onClick={() => void send({ type: 'round.next' })}
+          onClick={() => void send({ type: 'round.next', roundId: room.round.id })}
         />
       )
       main = reopenFirst ? [reopen, next] : [next, reopen]
@@ -263,7 +264,7 @@ function Deck({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () =
       }
     }
     aside = [
-      can('correct') && lastUndoable(room) && <Key key="u" icon="undo" label="Undo" detail="Last score" hint="U" disabled={offline} onClick={() => void send({ type: 'score.undo' })} />,
+      can('correct') && undoable && <Key key="u" icon="undo" label="Undo" detail="Last score" hint="U" disabled={offline} onClick={() => void send({ type: 'score.undo', entryId: undoable.id })} />,
       pauseKey,
     ]
   }

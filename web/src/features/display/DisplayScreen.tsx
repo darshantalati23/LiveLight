@@ -15,6 +15,7 @@ import {
   isTeamEvent,
   MODE_LABEL,
   questionLabel,
+  scoresHidden,
   signed,
   standings,
   timerRemaining,
@@ -70,12 +71,18 @@ export function DisplayScreen({ room, now, scene = resolveScene(room) }: { room:
   const timed = !!room.timer && (scene === 'armed' || scene === 'winner' || scene === 'paused')
   const remaining = timerRemaining(room, now)
   const progress = timed ? remaining / room.timer!.totalMs : 1
-  const hideScores = room.display.hideScores && room.phase !== 'finished'
+  const hideScores = scoresHidden(room)
 
   const tone: Tone =
     scene === 'armed' ? 'go' : scene === 'winner' || scene === 'paused' ? 'hold' : scene === 'outcome' ? (room.round.outcome === 'correct' || room.round.outcome === 'partial' ? 'go' : room.round.outcome === 'incorrect' ? 'stop' : 'ink') : 'off'
 
   const question = room.round.practice ? 'Practice round' : `Question ${room.round.question}`
+  const hiddenCard = (
+    <div className="pj-center">
+      <h1 className="pj-title">Scores are hidden</h1>
+      <p className="pj-sub">They’ll be revealed soon.</p>
+    </div>
+  )
   let body
 
   switch (scene) {
@@ -171,12 +178,7 @@ export function DisplayScreen({ room, now, scene = resolveScene(room) }: { room:
       )
       break
     case 'leaderboard':
-      body = hideScores ? (
-        <div className="pj-center">
-          <h1 className="pj-title">Scores are hidden</h1>
-          <p className="pj-sub">They’ll be revealed soon.</p>
-        </div>
-      ) : (
+      body = hideScores ? hiddenCard : (
         <div className="pj-list">
           <h2>{room.stages.length > 1 ? `Overall after ${stage.name}` : 'Leaderboard'}</h2>
           <Board room={room} limit={8} />
@@ -201,7 +203,7 @@ export function DisplayScreen({ room, now, scene = resolveScene(room) }: { room:
       break
     case 'podium': {
       const top = standings(room).filter((r) => r.rank <= 3).slice(0, 4)
-      body = (
+      body = hideScores ? hiddenCard : (
         <div className="pj-list">
           <h2>{room.phase === 'finished' ? 'Final result' : 'Top three'}</h2>
           <ol className="pj-podium">

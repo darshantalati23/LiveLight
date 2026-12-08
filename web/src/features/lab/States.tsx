@@ -31,7 +31,7 @@ function participantStates() {
     phone('Buzz sent, not yet confirmed', armed, { pending: true }),
     phone('Accepted winning buzz', mine),
     phone('Someone else won', theirs),
-    phone('Server rejected the press', armed, { rejection: { code: 'BUZZER_CLOSED', question: 1, attempt: 1 } }),
+    phone('Server rejected the press', armed, { rejection: { code: 'BUZZER_CLOSED', openedAt: armed.round.openedAt } }),
     phone('Ranked: queued', pipe(base({}, { mode: 'ranked' }), start, arm, buzz(1), buzz(0))),
     phone('Answer correct', pipe(mine, judge('correct'))),
     phone('Answer incorrect', pipe(mine, judge('incorrect'))),

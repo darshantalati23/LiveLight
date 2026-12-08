@@ -7,9 +7,9 @@ import { useTitle } from '../../app/Shell'
 import { Brand, Button, buttonClass, Check, Notice, ParticipantStatusLabel, Segmented } from '../../components/ui'
 import { REJECTIONS } from '../../domain/messages'
 import type { Command, Participant } from '../../domain/types'
-import { service, useEvents } from '../../services/hooks'
+import { useEvents } from '../../services/mock/hooks'
 import { clearAll, getFaults, setFaults, subscribe } from '../../services/mock/store'
-import { seedIfEmpty } from '../../services/mock/mockService'
+import { mockService, seedIfEmpty } from '../../services/mock/mockService'
 
 export function ScenarioPage() {
   const faults = useSyncExternalStore(subscribe, getFaults)
@@ -21,11 +21,11 @@ export function ScenarioPage() {
 
   const act = async (command: Command) => {
     if (!room) return
-    const result = await service.send(room.code, command, { kind: 'host', id: 'host', name: 'Host' })
+    const result = await mockService.send(room.code, command, { kind: 'host', id: 'host', name: 'Host' })
     setNote(result.ok ? 'Done.' : `Refused: ${result.detail ?? REJECTIONS[result.code].title}`)
   }
 
-  const system = (command: Command) => room && service.send(room.code, command, { kind: 'system', id: 'demo-sys', name: 'System' })
+  const system = (command: Command) => room && mockService.send(room.code, command, { kind: 'system', id: 'demo-sys', name: 'System' })
 
   const toggleLink = async (p: Participant) => {
     const dropped = faults.offline.includes(p.id) || p.connection !== 'connected'
