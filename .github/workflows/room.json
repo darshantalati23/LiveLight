@@ -1,0 +1,4 @@
+{
+  "name": "Smoke test", "capacity": 10, "lateJoin": true, "requireApproval": false, "passcode": "", "leaderboard": "live", "spectators": true,
+  "questionSeconds": 0, "answerSeconds": 0, "questions": 3, "scoring": { "correct": 10, "incorrect": -5, "partial": 5 }
+}
