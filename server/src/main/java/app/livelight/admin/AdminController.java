@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.zaxxer.hikari.HikariDataSource;
 
 import app.livelight.account.AccountService;
+import app.livelight.account.AccountSession;
 import app.livelight.live.RoomPublisher;
 import app.livelight.session.AttemptLimiter;
 import app.livelight.shared.AuditLog;
@@ -141,7 +142,8 @@ class AdminController {
     /** Names only, so an administrator can act on a report about one. */
     @GetMapping("/rooms/{code}/names")
     List<String> names(@PathVariable String code, HttpServletRequest request) {
-        accounts.requireAdmin(request);
+        AccountSession admin = accounts.requireAdmin(request);
+        audit.record(admin.accountId(), admin.name(), "room.names_viewed", code, "");
         return jdbc.sql("SELECT p.name FROM participants p JOIN rooms r ON r.id = p.room_id WHERE r.code = ? AND p.status <> 'REMOVED' ORDER BY p.joined_at LIMIT 500")
                 .param(code).query(String.class).list();
     }

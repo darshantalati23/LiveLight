@@ -1,5 +1,7 @@
 package app.livelight.support;
 
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -38,8 +40,17 @@ public abstract class ServerTest {
 
     private static Db database() {
         String url = System.getenv("LIVELIGHT_TEST_DB_URL");
-        if (url != null) return new Db(url, System.getenv().getOrDefault("LIVELIGHT_TEST_DB_USER", "livelight"),
-                System.getenv().getOrDefault("LIVELIGHT_TEST_DB_PASSWORD", ""));
+        if (url != null) {
+            Db db = new Db(url, System.getenv().getOrDefault("LIVELIGHT_TEST_DB_USER", "livelight"),
+                    System.getenv().getOrDefault("LIVELIGHT_TEST_DB_PASSWORD", ""));
+            // Rooms left by earlier runs would add up to the platform's limit of running events.
+            try (var connection = DriverManager.getConnection(db.url(), db.user(), db.password()); var statement = connection.createStatement()) {
+                statement.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+            } catch (SQLException e) {
+                throw new IllegalStateException("Cannot empty the test database", e);
+            }
+            return db;
+        }
         var container = new PostgreSQLContainer("postgres:18-alpine");
         container.start();
         return new Db(container.getJdbcUrl(), container.getUsername(), container.getPassword());

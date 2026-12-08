@@ -24,7 +24,9 @@ public record RoomSetup(
         @Min(1) @Max(100) int questions, @NotNull @Valid Scoring scoring,
         @Pattern(regexp = "individual|team") String participation, Boolean selfSelectTeams,
         @Size(max = 20) List<@NotNull @Valid StageSetup> stages,
-        @Size(max = 500) List<@NotBlank @Size(max = 24) @Pattern(regexp = PLAIN_TEXT) String> teamNames) {
+        @Size(max = 500) List<@NotBlank @Size(max = 48) @Pattern(regexp = PLAIN_TEXT) String> teamNames) {
+
+    // Team names: DisplayName allows 24 characters, and an emoji counts as two here.
 
     /** A control character in a name would be a mistake at best, and PostgreSQL rejects NUL outright. */
     static final String PLAIN_TEXT = "\\P{Cntrl}*";

@@ -1,10 +1,12 @@
 package app.livelight;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
@@ -14,6 +16,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import app.livelight.session.AttemptLimiter;
+import app.livelight.shared.Rejection;
 import app.livelight.support.Browser;
 import app.livelight.support.Live;
 import app.livelight.support.ServerTest;
@@ -31,7 +34,8 @@ class LimitsTest extends ServerTest {
     void aHallSharingOneAddressGetsIn() throws Exception {
         Game game = new Game(Map.of("capacity", 200, "passcode", "tiger"));
         String hall = browser().address;
-        try (var threads = Executors.newFixedThreadPool(40)) {
+        var together = new CyclicBarrier(120);
+        try (var threads = Executors.newFixedThreadPool(120)) {
             List<Future<Integer>> joined = new ArrayList<>();
             for (int i = 0; i < 120; i++) {
                 int n = i;
@@ -39,6 +43,7 @@ class LimitsTest extends ServerTest {
                     Browser phone = browser();
                     phone.address = hall;
                     phone.get("/rooms/" + game.code);
+                    together.await();
                     return phone.post("/rooms/" + game.code + "/participants", Map.of("name", "Player " + n, "passcode", "tiger")).status();
                 }));
             }
@@ -70,10 +75,43 @@ class LimitsTest extends ServerTest {
     @Test
     void countersCannotFillTheMemory() {
         Map<?, ?> counts = (Map<?, ?>) ReflectionTestUtils.getField(limiter, "counts");
-        for (int i = 0; i < 110_000; i++) limiter.begin("flood", "address " + i, 10);
-        assertThat(counts.size()).isLessThanOrEqualTo(100_100);
-        ReflectionTestUtils.invokeMethod(limiter, "forgetOldMinutes");
-        counts.clear();
+        try {
+            for (int i = 0; i < 110_000; i++) limiter.begin("flood", "address " + i, Integer.MAX_VALUE);
+            assertThat(counts.size()).isLessThanOrEqualTo(100_100);
+            // A full table must not switch the limits off for somebody new.
+            for (int i = 0; i < 10; i++) limiter.begin("guess", "newcomer " + i, 10);
+            assertThatThrownBy(() -> limiter.begin("guess", "another newcomer", 10)).isInstanceOf(Rejection.class);
+        } finally {
+            counts.clear();
+        }
+    }
+
+    @Test
+    void anIpv6NetworkCountsAsOneAddress() {
+        assertThat((String) ReflectionTestUtils.invokeMethod(AttemptLimiter.class, "network", "2001:db8:1:2::1"))
+                .isEqualTo(ReflectionTestUtils.invokeMethod(AttemptLimiter.class, "network", "2001:db8:1:2:ffff::9"))
+                .isNotEqualTo(ReflectionTestUtils.invokeMethod(AttemptLimiter.class, "network", "2001:db8:1:3::1"));
+        assertThat((String) ReflectionTestUtils.invokeMethod(AttemptLimiter.class, "network", "203.0.113.9")).isEqualTo("203.0.113.9");
+    }
+
+    @Test
+    void wrongPasscodesDoNotUseUpTheRoomsJoins() {
+        Game game = new Game(Map.of("passcode", "tiger"));
+        for (int i = 0; i < 599; i++) limiter.begin("join", game.code, 600);
+        browser().post("/rooms/" + game.code + "/participants", Map.of("name", "Guess", "passcode", "wrong"));
+        assertThat(browser().post("/rooms/" + game.code + "/participants", Map.of("name", "Asha", "passcode", "tiger")).status()).isEqualTo(204);
+    }
+
+    @Test
+    void anAudienceCannotPushOutTheHostsBigScreen() {
+        Game game = new Game();
+        List<Live> crowd = new ArrayList<>();
+        for (int i = 0; i < 300; i++) crowd.add(browser().live(game.code, "spectator"));
+        crowd.getLast().first();
+        assertThat(browser().live(game.code, "display").closeCode()).isEqualTo(4429);
+        Live screen = game.hostBrowser.live(game.code, "display");
+        screen.first();
+        crowd.forEach(Live::drop);
     }
 
     @Test

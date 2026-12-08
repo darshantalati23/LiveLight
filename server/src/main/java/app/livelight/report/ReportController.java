@@ -108,9 +108,9 @@ class ReportController {
                         p.counts().incorrect(), p.counts().passed(), p.counts().voided(), p.points()));
             }
             case "answers.csv" -> {
-                csv = new Csv("time", "stage", "question", "attempt", "mode", "position", "player", "contestant", "server ms after opening", "result", "points", "judged by", "attempt outcome");
+                csv = new Csv("time", "stage", "question", "attempt", "mode", "position", "player", "contestant", "server ms after opening", "result", "points", "undone later", "judged by", "attempt outcome");
                 r.answers().forEach(a -> csv.row(Instant.ofEpochMilli(a.at()), stages.get(a.stageId()), a.question(), a.attempt(), a.mode(), a.position(),
-                        a.participant(), a.contestant(), a.offsetMs(), a.result(), a.points(), a.judgedBy(), a.outcome()));
+                        a.participant(), a.contestant(), a.offsetMs(), a.result(), a.points(), a.undone() ? "yes" : "", a.judgedBy(), a.outcome()));
             }
             default -> {
                 csv = new Csv("entry", "time", "stage", "question", "contestant", "player", "action", "points", "by", "note", "reverses entry");

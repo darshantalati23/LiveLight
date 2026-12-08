@@ -44,6 +44,8 @@ public class RoomPublisher {
     private static final int MAX_PER_SESSION = 10;
     private static final int MAX_PUBLIC_PER_ROOM = 300;
     private static final int MAX_CONNECTIONS = 5_000;
+    /** The rest is kept for players. Organisers are always let in. */
+    private static final int MAX_BEFORE_PUBLIC_WAITS = 4_000;
 
     record Event(int v, String kind, String type, UUID eventId, String room, long version, long serverTime, UUID causedBy, Object payload) {
     }
@@ -129,10 +131,12 @@ public class RoomPublisher {
 
     /** Approximate under simultaneous connects, which is enough to bound memory and work. */
     private boolean full(Channel channel, ClientConnection connection) {
-        if (openConnections() >= MAX_CONNECTIONS) return !connection.grant.audience().organiser();
-        if (channel == null) return false;
         Session session = connection.grant.session();
-        long same = channel.connections.stream().filter(c -> session == null ? c.grant.session() == null
+        boolean organisers = connection.grant.organisers();
+        if (!organisers && openConnections() >= (session == null ? MAX_BEFORE_PUBLIC_WAITS : MAX_CONNECTIONS)) return true;
+        if (channel == null) return false;
+        // The organisers' own big screens are counted apart, so an audience cannot push them out.
+        long same = channel.connections.stream().filter(c -> session == null ? c.grant.session() == null && c.grant.organisers() == organisers
                 : c.grant.session() != null && c.grant.session().tokenHash().equals(session.tokenHash())).count();
         return same >= (session == null ? MAX_PUBLIC_PER_ROOM : MAX_PER_SESSION);
     }

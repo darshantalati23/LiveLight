@@ -8,15 +8,20 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.core.env.Environment;
 
+import app.livelight.session.AttemptLimiter;
 import app.livelight.support.Browser;
 import app.livelight.support.Live;
 import app.livelight.support.ServerTest;
 
 /** Organiser accounts, the rooms they own and the templates they save. */
 class AccountTest extends ServerTest {
+
+    @Autowired
+    private AttemptLimiter limiter;
 
     private static Browser.Response signIn(Browser b, String email, String password) {
         return b.post("/account/sign-in", Map.of("email", email, "password", password));
@@ -198,6 +203,14 @@ class AccountTest extends ServerTest {
         assertThat(owner.get("/account/rooms").body().path("total").intValue()).isEqualTo(1);
 
         assertThat(owner.post("/account/deletion", Map.of("password", "not my password")).code()).isEqualTo("BAD_LOGIN");
+        // Deleting the account must not be a way round the rules for deleting one event.
+        jdbc.sql("UPDATE rooms SET suspended = true WHERE code = ?").param(kept.code).update();
+        assertThat(owner.post("/account/deletion", Map.of("password", PASSWORD)).code()).isEqualTo("NOT_ALLOWED_NOW");
+        jdbc.sql("UPDATE rooms SET suspended = false, status = 'LIVE' WHERE code = ?").param(kept.code).update();
+        assertThat(owner.post("/account/deletion", Map.of("password", PASSWORD)).code()).isEqualTo("NOT_ALLOWED_NOW");
+        jdbc.sql("UPDATE rooms SET status = 'FINISHED' WHERE code = ?").param(kept.code).update();
+        // Strangers who used up the tries for this email do not stop someone already signed in.
+        for (int i = 0; i < 100; i++) limiter.begin("sign in to one account", emailOf(owner), 100);
         assertThat(owner.post("/account/deletion", Map.of("password", PASSWORD)).status()).isEqualTo(204);
         assertThat(browser().get("/rooms/" + kept.code).status()).isEqualTo(404);
         assertThat(browser().get("/rooms/" + guest.code).status()).isEqualTo(200);
@@ -220,6 +233,8 @@ class AccountTest extends ServerTest {
         assertThat(owner.post("/account/templates", Map.of("name", "League night", "config", setup.body())).status()).isEqualTo(201);
         var saved = owner.get("/account/templates").body().get(0);
         Game copy = new Game(owner, Browser.map(saved.path("config")));
+        // A name the lobby accepts must also survive being copied.
+        assertThat(owner.post("/rooms", settings(Map.of("participation", "team", "teamNames", List.of("🦊".repeat(24), "Blues")))).status()).isEqualTo(201);
         assertThat(copy.code).isNotEqualTo(game.code);
         assertThat(copy.count("participants")).isZero();
         assertThat(owner.get("/rooms/" + copy.code + "/setup").body()).isEqualTo(setup.body());

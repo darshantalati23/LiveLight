@@ -103,15 +103,17 @@ class RoomController {
             if (existing.get().status() == Participant.Status.REMOVED) throw new Rejection(RejectionCode.REMOVED);
             return ResponseEntity.noContent().build();
         }
-        // A full room of 500 can join within a minute. A script filling the room is slowed down.
-        limiter.begin("join", room.code(), 600);
         if (room.passcodeHash() != null) {
-            AttemptLimiter.Try mine = limiter.begin("passcode", limiter.address(request) + " " + room.code(), 30);
+            // Allows for a hall on one address making honest typing mistakes.
+            AttemptLimiter.Try mine = limiter.begin("passcode", limiter.address(request) + " " + room.code(), 100);
             AttemptLimiter.Try anyone = limiter.begin("passcode, one room", room.code(), 300);
             if (!service.passcodeMatches(room, body.passcode())) throw new Rejection(RejectionCode.BAD_PASSCODE);
             mine.succeeded();
             anyone.succeeded();
         }
+        // A full room of 500 can join within a minute. A script filling the room is slowed down.
+        // Counted after the passcode, so wrong guesses cannot keep the real players out.
+        limiter.begin("join", room.code(), 600);
         return withCookie(service.join(room, body.name()));
     }
 

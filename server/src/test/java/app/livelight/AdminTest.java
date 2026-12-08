@@ -63,6 +63,8 @@ class AdminTest extends ServerTest {
         assertThat(organiser.post("/admin/rooms/" + game.code + "/suspension", Map.of("suspended", true, "reason", "x")).status()).isEqualTo(404);
         assertThat(organiser.put("/admin/settings", with(admin, Map.of("maintenance", true))).status()).isEqualTo(404);
         assertThat(organiser.post("/admin/invitations", "{}").status()).isEqualTo(404);
+        // Looking up who was in a room leaves a trace.
+        assertThat(admin.get("/admin/audit").text()).contains("room.names_viewed");
         // An administrator is not a host.
         assertThat(admin.get("/rooms/" + game.code + "/snapshot?role=host").status()).isEqualTo(401);
         assertThat(admin.get("/rooms/" + game.code + "/report").status()).isEqualTo(401);

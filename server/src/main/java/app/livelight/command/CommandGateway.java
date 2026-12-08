@@ -183,8 +183,8 @@ public class CommandGateway {
 
     private static void requirePermission(Session session, Command command) {
         if (session.role() != Session.Role.COHOST) return;
-        // Fixing an earlier score is a different job from handing out a bonus.
-        boolean correction = command.type().equals("score.adjust") && command.payload().path("action").asString("").equals("correction");
+        // Fixing an earlier score is a different job from handing out a bonus. Read exactly as ScoreService reads it.
+        boolean correction = command.type().equals("score.adjust") && command.text("action", 20).equals("correction");
         Permission needed = correction ? Permission.CORRECT : ORGANISER_COMMANDS.get(command.type());
         if (!session.may(needed)) throw new Rejection(RejectionCode.FORBIDDEN, "You don’t have permission to " + needed.meaning);
     }

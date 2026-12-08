@@ -77,8 +77,9 @@ class AccountController {
     }
 
     @PostMapping("/admin-setup")
-    ResponseEntity<Void> setUpAdmin(@Valid @RequestBody RegisterRequest body) {
-        limiter.begin("administrator setup", "everyone", 20);
+    ResponseEntity<Void> setUpAdmin(@Valid @RequestBody RegisterRequest body, HttpServletRequest request) {
+        // By address, so strangers cannot keep the owner out. The code is far too long to guess.
+        limiter.begin("administrator setup", limiter.address(request), 20);
         return with(accounts.setUpAdmin(body.code() == null ? "" : body.code(), body.email(), body.name(), body.password()));
     }
 
@@ -96,13 +97,13 @@ class AccountController {
     @PostMapping("/admin-session")
     ResponseEntity<Void> confirmAdmin(@Valid @RequestBody PasswordRequest body, HttpServletRequest request) {
         AccountSession session = accounts.require(request);
-        return guess(request, session.email(), () -> accounts.confirmAdmin(session, body.password()));
+        return confirm(session, () -> accounts.confirmAdmin(session, body.password()));
     }
 
     @PostMapping("/password")
     ResponseEntity<Void> changePassword(@Valid @RequestBody ChangeRequest body, HttpServletRequest request) {
         AccountSession session = accounts.require(request);
-        return guess(request, session.email(), () -> accounts.changePassword(session, body.current(), body.password()));
+        return confirm(session, () -> accounts.changePassword(session, body.current(), body.password()));
     }
 
     @PostMapping("/password-reset")
@@ -114,7 +115,7 @@ class AccountController {
     @PostMapping("/deletion")
     ResponseEntity<Void> delete(@Valid @RequestBody PasswordRequest body, HttpServletRequest request) {
         AccountSession session = accounts.require(request);
-        return guess(request, session.email(), () -> accounts.delete(session, body.password()));
+        return confirm(session, () -> accounts.delete(session, body.password()));
     }
 
     private interface PasswordCheck {
@@ -129,11 +130,20 @@ class AccountController {
         String email = typedEmail.strip().toLowerCase(Locale.ROOT);
         String address = limiter.address(request);
         var tries = new AttemptLimiter.Try[] {
+                // First, so that one address cannot fill the table with made-up emails.
+                limiter.begin("sign in from one address", address, 60),
                 limiter.begin("sign in", address + " " + email, 10),
-                limiter.begin("sign in to one account", email, 100),
-                limiter.begin("sign in from one address", address, 60)};
+                limiter.begin("sign in to one account", email, 100)};
         ResponseCookie cookie = check.run();
         for (var t : tries) t.succeeded();
+        return with(cookie);
+    }
+
+    /** Someone already signed in has their own count, so strangers guessing at the account cannot lock them out of it. */
+    private ResponseEntity<Void> confirm(AccountSession session, PasswordCheck check) {
+        var attempt = limiter.begin("confirm password", session.accountId().toString(), 10);
+        ResponseCookie cookie = check.run();
+        attempt.succeeded();
         return with(cookie);
     }
 

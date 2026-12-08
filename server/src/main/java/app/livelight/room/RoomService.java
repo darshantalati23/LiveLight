@@ -15,6 +15,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.ResponseCookie;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -45,6 +46,11 @@ class RoomService {
     private final JdbcClient jdbc;
     private final TransactionTemplate transaction;
     private final Clock clock;
+    /**
+     * Cheap on purpose. Every player checks the passcode while joining, and 500 slow checks
+     * would hold up buzzes on a small server. Guessing is stopped by the attempt limits.
+     */
+    private static final PasswordEncoder PASSCODES = new BCryptPasswordEncoder(6);
     private final PasswordEncoder passwords;
     private final RoomStore rooms;
     private final ParticipantService participants;
@@ -90,7 +96,7 @@ class RoomService {
         int days = account == null ? limits.guestRetentionDays() : limits.ownerRetentionDays();
         String key = Secrets.recoveryKey();
         String keyHash = passwords.encode(plain(key));
-        String passcodeHash = request.passcode().isBlank() ? null : passwords.encode(request.passcode().strip());
+        String passcodeHash = request.passcode().isBlank() ? null : PASSCODES.encode(request.passcode().strip());
         // Ten million codes, so a clash is rare. Each try needs its own transaction,
         // because a failed INSERT ends the one it happened in.
         for (int tries = 0; ; tries++) {

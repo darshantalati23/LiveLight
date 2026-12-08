@@ -95,7 +95,8 @@ class ReportService {
 
     private List<AnswerRow> answers(UUID roomId, Map<UUID, String> contestants, Map<UUID, String> organisers) {
         return jdbc.sql("""
-                SELECT b.*, a.number, a.outcome, d.stage_id, d.question_number, p.name
+                SELECT b.*, a.number, a.outcome, d.stage_id, d.question_number, p.name,
+                    EXISTS (SELECT 1 FROM score_entries e JOIN score_entries u ON u.reverses_id = e.id WHERE e.buzz_id = b.id) AS undone
                 FROM buzzes b JOIN attempts a ON a.id = b.attempt_id JOIN rounds d ON d.id = a.round_id JOIN participants p ON p.id = b.participant_id
                 WHERE b.room_id = ? AND NOT d.practice ORDER BY a.opened_at, b.position LIMIT ?""").param(roomId).param(MAX_ROWS)
                 .query((rs, i) -> {
@@ -104,7 +105,7 @@ class ReportService {
                     return new AnswerRow(rs.getObject("participant_id", UUID.class), new Answer(instant(rs, "accepted_at").toEpochMilli(),
                             rs.getObject("stage_id", UUID.class), rs.getInt("question_number"), rs.getInt("number"), rs.getString("mode"),
                             rs.getInt("position"), rs.getString("name"), contestant, contestants.get(contestant), rs.getLong("offset_ms"),
-                            result == null ? null : result.toLowerCase(), rs.getObject("points", Integer.class),
+                            result == null ? null : result.toLowerCase(), rs.getObject("points", Integer.class), rs.getBoolean("undone"),
                             result == null ? null : organisers.getOrDefault(judge, "Host"), outcome == null ? null : outcome.toLowerCase()));
                 }).list();
     }

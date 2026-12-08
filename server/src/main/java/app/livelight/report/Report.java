@@ -51,8 +51,8 @@ public record Report(Event event, Totals totals, List<StageResult> stages, List<
                              String action, int delta, String note, String by, Long reversesSeq) {
     }
 
-    /** One accepted press. `result` is null if it was never judged. */
+    /** One accepted press. `result` is null if it was never judged. `undone` means its points were taken back later. */
     public record Answer(long at, UUID stageId, int question, int attempt, String mode, int position, String participant, UUID contestantId,
-                         String contestant, long offsetMs, String result, Integer points, String judgedBy, String outcome) {
+                         String contestant, long offsetMs, String result, Integer points, boolean undone, String judgedBy, String outcome) {
     }
 }

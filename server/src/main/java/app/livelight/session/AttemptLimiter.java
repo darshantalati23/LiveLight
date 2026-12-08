@@ -1,7 +1,10 @@
 package app.livelight.session;
 
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,16 +57,18 @@ public class AttemptLimiter {
     public Try begin(String action, String subject, int perMinute) {
         long minute = clock.millis() / 60_000;
         String key = minute + "|" + action + "|" + subject;
-        // A flood from very many addresses must not fill the memory. Limits by room still hold it back.
-        if (counts.size() >= MAX_KEYS && !counts.containsKey(key)) return () -> { };
-        if (counts.merge(key, 1, Integer::sum) > perMinute) {
+        // A flood from very many addresses must not fill the memory, and must not switch the
+        // limits off either. Until the minute ends, newcomers share one count per action.
+        boolean full = counts.size() >= MAX_KEYS && !counts.containsKey(key);
+        String counted = full ? minute + "|" + action + "|everyone else" : key;
+        if (counts.merge(counted, 1, Integer::sum) > perMinute) {
             synchronized (refusals) {
                 refusals.merge(minute + action, new Refusals(minute * 60_000, action, 1),
                         (a, b) -> new Refusals(a.minute(), action, a.count() + 1));
             }
             throw new Rejection(RejectionCode.RATE_LIMITED);
         }
-        return () -> counts.computeIfPresent(key, (k, n) -> n - 1);
+        return () -> counts.computeIfPresent(counted, (k, n) -> n - 1);
     }
 
     /** Call when the try was legitimate, so it does not count. */
@@ -87,6 +92,17 @@ public class AttemptLimiter {
     /** X-Real-IP can be forged unless our own proxy is the only way in. */
     public String address(HttpServletRequest request) {
         String forwarded = settings.behindProxy() ? request.getHeader("X-Real-IP") : null;
-        return forwarded == null ? request.getRemoteAddr() : forwarded;
+        return network(forwarded == null ? request.getRemoteAddr() : forwarded);
+    }
+
+    /** One home or phone gets 2^64 IPv6 addresses to choose from. Their first half is what identifies it. */
+    static String network(String address) {
+        if (!address.contains(":")) return address;
+        try {
+            byte[] bytes = InetAddress.getByName(address).getAddress();
+            return bytes.length == 4 ? InetAddress.getByAddress(bytes).getHostAddress() : HexFormat.of().formatHex(bytes, 0, 8);
+        } catch (UnknownHostException e) {
+            return address;
+        }
     }
 }

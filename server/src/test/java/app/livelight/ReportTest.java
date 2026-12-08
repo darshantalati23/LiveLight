@@ -74,6 +74,8 @@ class ReportTest extends ServerTest {
         assertThat(named(r.path("standings"), "Asha").path("score").intValue()).isEqualTo(-5);
         assertThat(named(r.path("standings"), "Chen").path("score").intValue()).isEqualTo(-3);
         assertThat(named(r.path("people"), "Asha").at("/counts/answered").intValue()).isEqualTo(2);
+        // Only the undone one is marked, so a download does not show points that no longer count.
+        assertThat(r.path("answers").findValuesAsString("undone")).containsExactly("false", "false", "true", "false");
         // A penalty is not part of what Chen earned by answering.
         assertThat(named(r.path("people"), "Chen").path("points").intValue()).isZero();
         long ledger = 0;

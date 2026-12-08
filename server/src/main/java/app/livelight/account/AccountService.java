@@ -105,6 +105,9 @@ public class AccountService {
     // ---- Getting an account ----
 
     ResponseCookie register(String email, String name, String password, String code) {
+        // Refused before the slow password hash, so strangers cannot use it to keep the server busy.
+        if (platform.get().registration().equals("invite") && jdbc.sql("SELECT 1 FROM account_codes WHERE code_hash = ? AND account_id IS NULL")
+                .param(Secrets.sha256(code == null ? "" : code)).query(Integer.class).optional().isEmpty()) throw new Rejection(RejectionCode.BAD_CODE);
         String hash = encode(password);
         return transaction.execute(tx -> {
             switch (platform.get().registration()) {
@@ -217,10 +220,16 @@ public class AccountService {
     ResponseCookie delete(AccountSession session, String password) {
         if (session.admin()) throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "An administrator’s account can’t be deleted here");
         checkPassword(session, password);
-        List<UUID> rooms = jdbc.sql("SELECT id FROM rooms WHERE owner_id = ?").param(session.accountId()).query(UUID.class).list();
-        transaction.executeWithoutResult(tx -> {
+        List<UUID> rooms = transaction.execute(tx -> {
+            // The same rule as deleting one event. Locked, so none can start or be suspended meanwhile.
+            List<UUID> owned = jdbc.sql("SELECT id FROM rooms WHERE owner_id = ? ORDER BY id FOR UPDATE").param(session.accountId()).query(UUID.class).list();
+            if (jdbc.sql("SELECT EXISTS (SELECT 1 FROM rooms WHERE owner_id = ? AND suspended)").param(session.accountId()).query(Boolean.class).single())
+                throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "An administrator has suspended one of your events. Ask them first");
+            if (jdbc.sql("SELECT EXISTS (SELECT 1 FROM rooms WHERE owner_id = ? AND status = 'LIVE')").param(session.accountId()).query(Boolean.class).single())
+                throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "Finish your live events before deleting the account");
             jdbc.sql("DELETE FROM accounts WHERE id = ?").param(session.accountId()).update();
-            audit.record(session.accountId(), "Deleted account", "account.deleted", null, rooms.size() + " events deleted");
+            audit.record(session.accountId(), "Deleted account", "account.deleted", null, owned.size() + " events deleted");
+            return owned;
         });
         rooms.forEach(publisher::publish);
         return noCookie();

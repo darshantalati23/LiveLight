@@ -105,6 +105,7 @@ class CohostTest extends ServerTest {
 
         ok(scorer.send("score.adjust", null, Map.of("participantId", asha, "delta", 5, "action", "bonus", "note", "")));
         assertThat(scorer.send("score.adjust", null, Map.of("participantId", asha, "delta", 5, "action", "correction", "note", "")).code()).isEqualTo("FORBIDDEN");
+        assertThat(scorer.send("score.adjust", null, Map.of("participantId", asha, "delta", 5, "action", " correction", "note", "")).code()).isEqualTo("FORBIDDEN");
         assertThat(game.host.until(s -> s.path("scores").size() == 1).at("/scores/0/by").stringValue()).isEqualTo("Meera");
     }
 
