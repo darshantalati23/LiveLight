@@ -1,0 +1,322 @@
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { useNavigate, useSearchParams } from 'react-router'
+import { Button, Check, Field, Notice, Segmented } from '../../components/ui'
+import { DEFAULT_CONFIG, DEFAULT_SCORING, makeStage } from '../../domain/engine'
+import { describeRejection } from '../../domain/messages'
+import { MODE_LABEL, signed } from '../../domain/selectors'
+import type { BuzzMode, EventConfig, LeaderboardVisibility, ScoringRules, TeamPolicy } from '../../domain/types'
+import { Shell, useTitle } from '../../app/Shell'
+import type { Failure } from '../../services/competitionService'
+import { service } from '../../services/hooks'
+import { isDemo } from '../../services/mode'
+import './create.css'
+
+interface StageDraft {
+  name: string
+  mode: BuzzMode
+  questions: number
+  advance: number
+}
+
+interface Draft {
+  advanced: boolean
+  config: EventConfig
+  scoring: ScoringRules
+  mode: BuzzMode
+  stages: StageDraft[]
+  teams: string
+  questions: number
+}
+
+const BLANK: Draft = {
+  advanced: false,
+  config: DEFAULT_CONFIG,
+  scoring: DEFAULT_SCORING,
+  mode: 'classic',
+  stages: [],
+  teams: 'Team A, Team B, Team C, Team D',
+  questions: 10,
+}
+
+// Separate drafts: the demonstration offers teams and modes the real server does not.
+const DRAFT_KEY = isDemo ? 'livelight:draft' : 'livelight:live-draft'
+
+function initialDraft(from: string | null): Draft {
+  const room = from ? service.template?.(from) : null
+  if (room) {
+    const [first, ...rest] = room.stages
+    return {
+      advanced: true,
+      config: { ...room.config, name: `${room.config.name.replace(/ \(sample\)$/, '')} (copy)` },
+      scoring: first.scoring,
+      mode: first.mode,
+      questions: first.questions,
+      stages: rest.map(({ name, mode, questions, advance }) => ({ name, mode, questions, advance })),
+      teams: room.teams.map((t) => t.name).join(', ') || BLANK.teams,
+    }
+  }
+  try {
+    const saved = sessionStorage.getItem(DRAFT_KEY)
+    return saved ? { ...BLANK, ...(JSON.parse(saved) as Draft) } : BLANK
+  } catch {
+    return BLANK
+  }
+}
+
+const NumberInput = ({ value, onChange, min, max, step = 1, ...rest }: { value: number; onChange: (n: number) => void; min?: number; max?: number; step?: number; id?: string }) => (
+  <input {...rest} className="input num create__number" type="number" inputMode="numeric" value={value} min={min} max={max} step={step} onChange={(e) => onChange(Number(e.target.value))} />
+)
+
+function Group({ title, summary, children }: { title: string; summary: string; children: ReactNode }) {
+  return (
+    <details className="create__group">
+      <summary>
+        <span>{title}</span>
+        <span className="muted small">{summary}</span>
+      </summary>
+      <div className="create__fields">{children}</div>
+    </details>
+  )
+}
+
+export function CreatePage() {
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const [draft, setDraft] = useState(() => initialDraft(params.get('from')))
+  const [nameError, setNameError] = useState('')
+  const [failure, setFailure] = useState<Failure | null>(null)
+  const [sending, setSending] = useState(false)
+  const nameRef = useRef<HTMLInputElement>(null)
+  useTitle('Create a competition')
+
+  useEffect(() => sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft)), [draft])
+
+  const { config, scoring, advanced } = draft
+  const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
+  const setConfig = (patch: Partial<EventConfig>) => setDraft((d) => ({ ...d, config: { ...d.config, ...patch } }))
+  const setScoring = (patch: Partial<ScoringRules>) => setDraft((d) => ({ ...d, scoring: { ...d.scoring, ...patch } }))
+  const setStage = (i: number, patch: Partial<StageDraft>) => set({ stages: draft.stages.map((s, j) => (i === j ? { ...s, ...patch } : s)) })
+
+  const teamNames = [...new Set(draft.teams.split(',').map((t) => t.trim()).filter(Boolean))]
+  const team = config.participation === 'team'
+  // Quick play ignores anything configured in the advanced sections.
+  const effective: Draft = advanced
+    ? draft
+    : { ...BLANK, config: { ...DEFAULT_CONFIG, name: config.name, participation: config.participation }, scoring: { ...DEFAULT_SCORING, incorrect: scoring.incorrect } }
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!config.name.trim()) {
+      setNameError('Enter a name for the event, so players know they’re in the right room.')
+      nameRef.current?.focus()
+      return
+    }
+    setSending(true)
+    setFailure(null)
+    const stageDrafts: StageDraft[] = [{ name: effective.stages.length ? 'Round 1' : 'Main round', mode: effective.mode, questions: effective.questions, advance: 0 }, ...effective.stages]
+    const result = await service.createEvent({
+      config: { ...effective.config, name: config.name.trim(), capacity: Math.max(2, effective.config.capacity || DEFAULT_CONFIG.capacity) },
+      stages: stageDrafts.map((s, i) => makeStage(`st${i + 1}`, s.name.trim() || `Stage ${i + 1}`, { ...s, questions: Math.max(1, s.questions || 10), scoring: effective.scoring })),
+      teamNames: teamNames.length >= 2 ? teamNames : BLANK.teams.split(', '),
+      hostName: 'Host',
+    })
+    setSending(false)
+    if (!result.ok) return setFailure(result)
+    sessionStorage.removeItem(DRAFT_KEY)
+    navigate(`/host/${result.code}`)
+  }
+
+  const summary: [string, string][] = [
+    ['Players', team ? `${effective.advanced ? teamNames.length : 4} teams, up to ${effective.config.capacity} people` : `Individuals, up to ${effective.config.capacity}`],
+    ['Mode', MODE_LABEL[effective.mode]],
+    ['Points', `${signed(effective.scoring.correct)} correct, ${effective.scoring.incorrect ? `${signed(effective.scoring.incorrect)} wrong` : 'no penalty'}`],
+    ['Timers', [effective.config.questionSeconds && `${effective.config.questionSeconds} s to buzz`, effective.config.answerSeconds && `${effective.config.answerSeconds} s to answer`].filter(Boolean).join(', ') || 'Off'],
+    ['Entry', [effective.config.passcode ? 'Passcode' : 'Code only', effective.config.requireApproval && 'approval', effective.config.lateJoin ? 'late joining' : 'no late joining'].filter(Boolean).join(', ')],
+    ...(isDemo ? [['Stages', String(1 + effective.stages.length)] as [string, string]] : []),
+  ]
+
+  return (
+    <Shell>
+      <div className="create__head">
+        <h1>Create a competition</h1>
+        <Segmented
+          label="Setup depth"
+          value={advanced ? 'advanced' : 'quick'}
+          onChange={(v) => set({ advanced: v === 'advanced' })}
+          options={[
+            { value: 'quick', label: 'Quick play' },
+            { value: 'advanced', label: 'Advanced event' },
+          ]}
+        />
+      </div>
+
+      <form className="create" onSubmit={submit} noValidate>
+        <div className="stack">
+          {failure && (
+            <Notice tone="stop" role="alert" title="The room wasn’t created">
+              {describeRejection(failure.code, failure.detail)} What you typed is still here.
+            </Notice>
+          )}
+          <Field label="Event name" error={nameError || undefined}>
+            {(p) => (
+              <input
+                {...p}
+                ref={nameRef}
+                className="input"
+                value={config.name}
+                maxLength={60}
+                placeholder="CS Department quiz"
+                onChange={(e) => {
+                  setNameError('')
+                  setConfig({ name: e.target.value })
+                }}
+              />
+            )}
+          </Field>
+          {isDemo && (
+            <div className="field">
+              <span className="field__label">Who competes</span>
+              <div>
+                <Segmented
+                  label="Who competes"
+                  value={config.participation}
+                  onChange={(participation) => setConfig({ participation })}
+                  options={[
+                    { value: 'individual', label: 'Individuals' },
+                    { value: 'team', label: 'Teams' },
+                  ]}
+                />
+              </div>
+            </div>
+          )}
+
+          {!advanced && (
+            <div className="field">
+              <span className="field__label">Wrong answers</span>
+              <div>
+                <Segmented
+                  label="Wrong answers"
+                  value={scoring.incorrect ? 'lose' : 'none'}
+                  onChange={(v) => setScoring({ incorrect: v === 'lose' ? -5 : 0 })}
+                  options={[
+                    { value: 'lose', label: 'Lose 5 points' },
+                    { value: 'none', label: 'No penalty' },
+                  ]}
+                />
+              </div>
+              <span className="field__hint">A correct answer is worth 10. You can award any other number while playing.</span>
+            </div>
+          )}
+
+          {advanced && (
+            <div>
+              <Group title="Competition" summary={`${MODE_LABEL[draft.mode]}, ${draft.questions} questions`}>
+                {isDemo && <Field label="Buzzer mode" hint={{ classic: 'First accepted press answers. Everyone else is locked out.', ranked: 'Presses are queued in server order, so a miss passes to the next.', rebound: 'After a wrong answer you reopen to those who haven’t tried.' }[draft.mode]}>
+                  {(p) => (
+                    <select {...p} className="select" value={draft.mode} onChange={(e) => set({ mode: e.target.value as BuzzMode })}>
+                      {Object.entries(MODE_LABEL).map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  )}
+                </Field>}
+                <Field label="Planned questions">{(p) => <NumberInput {...p} value={draft.questions} min={1} max={100} onChange={(questions) => set({ questions })} />}</Field>
+                <Field label="Participant capacity">{(p) => <NumberInput {...p} value={config.capacity} min={2} max={service.maxCapacity()} onChange={(capacity) => setConfig({ capacity })} />}</Field>
+                {draft.mode === 'ranked' && (
+                  <Field label="Capture window (seconds)" hint="How long after the first press others are still recorded.">
+                    {(p) => <NumberInput {...p} value={config.captureWindowMs / 1000} min={1} max={15} onChange={(n) => setConfig({ captureWindowMs: n * 1000 })} />}
+                  </Field>
+                )}
+              </Group>
+
+              <Group title="Scoring and timers" summary={`${signed(scoring.correct)} / ${signed(scoring.incorrect)}`}>
+                <Field label="Correct">{(p) => <NumberInput {...p} value={scoring.correct} min={0} onChange={(correct) => setScoring({ correct })} />}</Field>
+                <Field label="Points lost for a wrong answer" hint="0 means no penalty.">
+                  {(p) => <NumberInput {...p} value={-scoring.incorrect} min={0} onChange={(n) => setScoring({ incorrect: n ? -Math.abs(n) : 0 })} />}
+                </Field>
+                <Field label="Partial credit">{(p) => <NumberInput {...p} value={scoring.partial} min={0} onChange={(partial) => setScoring({ partial })} />}</Field>
+                <Field label="Seconds to buzz" hint="0 turns the timer off.">{(p) => <NumberInput {...p} value={config.questionSeconds} min={0} max={600} onChange={(questionSeconds) => setConfig({ questionSeconds })} />}</Field>
+                <Field label="Seconds to answer" hint="0 turns the timer off.">{(p) => <NumberInput {...p} value={config.answerSeconds} min={0} max={600} onChange={(answerSeconds) => setConfig({ answerSeconds })} />}</Field>
+              </Group>
+
+              {team && (
+                <Group title="Teams" summary={`${teamNames.length} teams`}>
+                  <Field label="Team names" hint="Separate with commas. At least two." error={teamNames.length < 2 ? 'Add at least two team names, or the default four are used.' : undefined}>
+                    {(p) => <input {...p} className="input" value={draft.teams} onChange={(e) => set({ teams: e.target.value })} />}
+                  </Field>
+                  <Field label="Who may buzz">
+                    {(p) => (
+                      <select {...p} className="select" value={config.teamPolicy} onChange={(e) => setConfig({ teamPolicy: e.target.value as TeamPolicy })}>
+                        <option value="any">Any team member</option>
+                        <option value="captain">Only the captain</option>
+                        <option value="selected">One member picked per round</option>
+                      </select>
+                    )}
+                  </Field>
+                  <Check label="Players choose their own team" hint="Otherwise you assign them in the waiting lobby." checked={config.selfSelectTeams} onChange={(selfSelectTeams) => setConfig({ selfSelectTeams })} />
+                </Group>
+              )}
+
+              <Group title="Entry and privacy" summary={config.passcode ? 'Passcode set' : 'Open to anyone with the code'}>
+                <Field label="Room passcode" hint="Optional. Leave blank for none.">{(p) => <input {...p} className="input" value={config.passcode} maxLength={24} autoComplete="off" onChange={(e) => setConfig({ passcode: e.target.value })} />}</Field>
+                <Check label="Approve each person before they join" checked={config.requireApproval} onChange={(requireApproval) => setConfig({ requireApproval })} />
+                <Check label="Allow joining after the start" checked={config.lateJoin} onChange={(lateJoin) => setConfig({ lateJoin })} />
+              </Group>
+
+              <Group title="Scoreboard and audience" summary={config.spectators ? 'Spectators allowed' : 'No spectators'}>
+                <Field label="Players see scores">
+                  {(p) => (
+                    <select {...p} className="select" value={config.leaderboard} onChange={(e) => setConfig({ leaderboard: e.target.value as LeaderboardVisibility })}>
+                      <option value="live">Live</option>
+                      <option value="between-rounds">Between questions only</option>
+                      <option value="hidden">Not until the end</option>
+                    </select>
+                  )}
+                </Field>
+                <Check label="Allow a read-only spectator view" checked={config.spectators} onChange={(spectators) => setConfig({ spectators })} />
+              </Group>
+
+              {isDemo && <Group title="More stages" summary={draft.stages.length ? `${draft.stages.length} after the first` : 'Single stage'}>
+                {draft.stages.map((s, i) => (
+                  <fieldset key={i} className="create__stage">
+                    <legend>Stage {i + 2}</legend>
+                    <input className="input input--sm" aria-label="Stage name" value={s.name} onChange={(e) => setStage(i, { name: e.target.value })} />
+                    <select className="select select--sm" aria-label="Stage mode" value={s.mode} onChange={(e) => setStage(i, { mode: e.target.value as BuzzMode })}>
+                      {Object.entries(MODE_LABEL).map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </select>
+                    <Button size="sm" variant="quiet" onClick={() => set({ stages: draft.stages.filter((_, j) => j !== i) })}>Remove</Button>
+                  </fieldset>
+                ))}
+                <div>
+                  <Button size="sm" icon="plus" onClick={() => set({ stages: [...draft.stages, { name: ['Semi-final', 'Final', 'Tiebreaker'][draft.stages.length] ?? `Stage ${draft.stages.length + 2}`, mode: 'classic', questions: 10, advance: 0 }] })}>
+                    Add stage
+                  </Button>
+                </div>
+              </Group>}
+              {isDemo && <p className="small muted create__note">Co-hosts and moderators are invited from the host screen once the room exists.</p>}
+            </div>
+          )}
+        </div>
+
+        <aside className="create__summary" aria-label="Event summary">
+          <h2>{config.name.trim() || 'Untitled event'}</h2>
+          <dl>
+            {summary.map(([term, value]) => (
+              <div key={term}>
+                <dt>{term}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <Button type="submit" variant="go" size="lg" block disabled={sending}>
+            {sending ? 'Creating…' : 'Create and open lobby'}
+          </Button>
+          <p className="small muted">No account needed. You’ll get a recovery key for this room.</p>
+        </aside>
+      </form>
+    </Shell>
+  )
+}

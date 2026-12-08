@@ -1,0 +1,89 @@
+package app.livelight.live;
+
+import java.io.IOException;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.PingMessage;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketMessage;
+import org.springframework.web.socket.WebSocketSession;
+
+/**
+ * One open socket. Messages go into an outbox that a dedicated virtual thread
+ * writes out, so a phone on bad Wi-Fi can only ever hold up itself.
+ */
+class ClientConnection {
+
+    static final CloseStatus TOO_SLOW = new CloseStatus(4408, "Too slow or silent");
+    private static final int OUTBOX_SIZE = 64;
+    private static final int COMMANDS_PER_WINDOW = 40;
+    private static final long WINDOW_MS = 10_000;
+
+    final LiveAccess.Grant grant;
+    private final WebSocketSession socket;
+    private final BlockingQueue<WebSocketMessage<?>> outbox = new ArrayBlockingQueue<>(OUTBOX_SIZE);
+    private final Thread writer;
+    private volatile long lastHeard = System.currentTimeMillis();
+    private long windowStart;
+    private int commandsInWindow;
+
+    ClientConnection(WebSocketSession socket, LiveAccess.Grant grant) {
+        this.socket = socket;
+        this.grant = grant;
+        this.writer = Thread.ofVirtual().name("outbox-" + socket.getId()).start(this::writeOutbox);
+    }
+
+    /** Never blocks. A client that cannot keep up is dropped; it recovers by reconnecting. */
+    void send(String json) {
+        if (!outbox.offer(new TextMessage(json))) close(TOO_SLOW);
+    }
+
+    void ping() {
+        outbox.offer(new PingMessage());
+    }
+
+    void heard() {
+        lastHeard = System.currentTimeMillis();
+    }
+
+    boolean silentFor(long ms) {
+        return System.currentTimeMillis() - lastHeard > ms;
+    }
+
+    /** Only called from this socket's own reading thread, so it needs no locking. */
+    boolean overCommandLimit() {
+        long now = System.currentTimeMillis();
+        if (now - windowStart > WINDOW_MS) {
+            windowStart = now;
+            commandsInWindow = 0;
+        }
+        return ++commandsInWindow > COMMANDS_PER_WINDOW;
+    }
+
+    /** Closing can wait on a stuck write, so it happens on a thread of its own. */
+    void close(CloseStatus status) {
+        Thread.startVirtualThread(() -> {
+            try {
+                socket.close(status);
+            } catch (IOException | RuntimeException e) {
+                // Already gone.
+            }
+        });
+    }
+
+    void stopped() {
+        writer.interrupt();
+    }
+
+    private void writeOutbox() {
+        try {
+            while (true) socket.sendMessage(outbox.take());
+        } catch (InterruptedException e) {
+            // The socket closed.
+        } catch (IOException | RuntimeException e) {
+            close(CloseStatus.SESSION_NOT_RELIABLE);
+        }
+    }
+}

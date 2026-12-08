@@ -1,0 +1,230 @@
+package app.livelight.command;
+
+import static app.livelight.shared.Sql.time;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import app.livelight.live.RoomPublisher;
+import app.livelight.participant.DisplayName;
+import app.livelight.participant.Participant;
+import app.livelight.participant.ParticipantService;
+import app.livelight.room.Change;
+import app.livelight.room.Room;
+import app.livelight.room.RoomEvents;
+import app.livelight.room.RoomEvents.Kind;
+import app.livelight.room.RoomStore;
+import app.livelight.round.RoundService;
+import app.livelight.scoring.ScoreService;
+import app.livelight.session.Secrets;
+import app.livelight.session.Session;
+import app.livelight.session.SessionService;
+import app.livelight.shared.Rejection;
+import app.livelight.shared.RejectionCode;
+
+/**
+ * The one path every live command takes: lock the room, check the session, look
+ * for an earlier answer, apply the rules, remember the answer, commit, publish.
+ */
+@Service
+public class CommandGateway {
+
+    private static final Logger log = LoggerFactory.getLogger(CommandGateway.class);
+
+    // What each role may send. Anything not listed is refused.
+    private static final Set<String> PLAYER_COMMANDS = Set.of("buzz", "ready");
+    private static final Set<String> HOST_COMMANDS = Set.of(
+            "event.start", "event.finish", "event.pause",
+            "round.arm", "round.close", "round.reopen", "round.next", "judge",
+            "score.adjust", "score.undo", "timer.start", "timer.hold", "timer.add",
+            "entries.lock", "participant.status", "participant.rename", "display.set");
+    private static final Set<String> ALLOWED_AFTER_FINISH = Set.of("score.adjust", "score.undo", "display.set");
+    private static final Set<String> SCENES = Set.of("auto", "welcome", "join", "lobby", "stage", "leaderboard",
+            "intermission", "hidden", "podium", "completed");
+
+    /**
+     * Where commands for one room wait their turn, in order of arrival, before taking a
+     * database connection. Without it, ten players waiting for one room's row lock would
+     * hold every connection and stall all the other rooms. This only protects the pool:
+     * correctness comes from the row lock. Rooms share 256 queues by hash.
+     */
+    private final ReentrantLock[] queues = new ReentrantLock[256];
+
+    private final JdbcClient jdbc;
+    private final TransactionTemplate transaction;
+    private final Clock clock;
+    private final RoomStore rooms;
+    private final RoomEvents events;
+    private final SessionService sessions;
+    private final ParticipantService participants;
+    private final RoundService rounds;
+    private final ScoreService scores;
+    private final RoomPublisher publisher;
+
+    CommandGateway(JdbcClient jdbc, TransactionTemplate transaction, Clock clock, RoomStore rooms, RoomEvents events,
+                   SessionService sessions, ParticipantService participants, RoundService rounds, ScoreService scores,
+                   RoomPublisher publisher) {
+        this.jdbc = jdbc;
+        this.transaction = transaction;
+        this.clock = clock;
+        this.rooms = rooms;
+        this.events = events;
+        this.sessions = sessions;
+        this.participants = participants;
+        this.rounds = rounds;
+        this.scores = scores;
+        this.publisher = publisher;
+        for (int i = 0; i < queues.length; i++) queues[i] = new ReentrantLock(true);
+    }
+
+    public CommandResult execute(Session session, Command command) {
+        Set<String> allowed = session.role() == Session.Role.HOST ? HOST_COMMANDS : PLAYER_COMMANDS;
+        if (!allowed.contains(command.type())) return CommandResult.refused(RejectionCode.UNAUTHORIZED);
+        ReentrantLock queue = queues[Math.floorMod(session.roomId().hashCode(), queues.length)];
+        queue.lock();
+        try {
+            return transaction.execute(tx -> handle(tx, session, command));
+        } catch (Rejection e) {
+            return CommandResult.refused(e.code);
+        } catch (DataAccessException | TransactionException e) {
+            // Usually nothing was saved, but a connection lost during COMMIT leaves it
+            // unknown. The snapshot published below shows the client what is true.
+            log.error("Command {} failed", command.type(), e);
+            publisher.publish(session.roomId());
+            return CommandResult.refused(RejectionCode.SERVICE_UNAVAILABLE);
+        } finally {
+            queue.unlock();
+        }
+    }
+
+    private CommandResult handle(TransactionStatus tx, Session session, Command command) {
+        Room room = rooms.lock(session.roomId());
+        long versionBefore = room.version();
+        // Read the clock only now: while we waited for the lock, time passed.
+        Instant now = clock.instant();
+        if (!sessions.stillValid(session)) throw new Rejection(RejectionCode.UNAUTHORIZED);
+
+        String requestHash = Secrets.sha256(command.type() + "|" + command.attemptId() + "|" + command.payload());
+        CommandResult earlier = earlierAnswer(session, command.id(), requestHash);
+        if (earlier != null) return earlier;
+
+        if (rounds.expireTimer(new Change(room, now, null, "Timer"))) room = rooms.get(room.id());
+
+        // A rejection undoes only what the command itself did. The expired timer
+        // above and the remembered answer below are still committed.
+        Object beforeCommand = tx.createSavepoint();
+        RejectionCode rejection = null;
+        String detail = null;
+        try {
+            if (room.suspended()) throw new Rejection(RejectionCode.SUSPENDED);
+            if (room.finished() && !ALLOWED_AFTER_FINISH.contains(command.type())) throw new Rejection(RejectionCode.FINISHED);
+            apply(new Change(room, now, command.id(), "Host"), session, command);
+        } catch (Rejection e) {
+            tx.rollbackToSavepoint(beforeCommand);
+            rejection = e.code;
+            detail = e.detail;
+        }
+        long version = rooms.get(room.id()).version();
+        // Nothing changed for a refused press, so fifty losers do not cause fifty broadcasts.
+        if (version != versionBefore) publisher.publishAfterCommit(room.id());
+        jdbc.sql("""
+                INSERT INTO processed_commands (room_id, actor, command_id, request_hash, rejection, detail, room_version, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""")
+                .param(room.id()).param(session.actor()).param(command.id()).param(requestHash)
+                .param(rejection == null ? null : rejection.name()).param(detail).param(version).param(time(now)).update();
+        return new CommandResult(rejection, detail, false, version);
+    }
+
+    private CommandResult earlierAnswer(Session session, UUID commandId, String requestHash) {
+        return jdbc.sql("SELECT * FROM processed_commands WHERE room_id = ? AND actor = ? AND command_id = ?")
+                .param(session.roomId()).param(session.actor()).param(commandId)
+                .query((rs, i) -> {
+                    if (!rs.getString("request_hash").equals(requestHash))
+                        return new CommandResult(RejectionCode.COMMAND_ID_CONFLICT, null, false, rs.getLong("room_version"));
+                    String rejection = rs.getString("rejection");
+                    return new CommandResult(rejection == null ? null : RejectionCode.valueOf(rejection),
+                            rs.getString("detail"), true, rs.getLong("room_version"));
+                }).optional().orElse(null);
+    }
+
+    private void apply(Change change, Session session, Command c) {
+        switch (c.type()) {
+            // The player is always the session's own; the message cannot name one.
+            case "buzz" -> rounds.buzz(change, session.participantId(), c.attemptId());
+            case "ready" -> participants.setReady(change, session.participantId(), c.flag("ready"));
+
+            case "event.start" -> rounds.start(change);
+            case "event.finish" -> rounds.finish(change);
+            case "event.pause" -> rounds.pause(change, c.flag("paused"));
+            case "round.arm" -> rounds.arm(change, c.flag("practice"));
+            case "round.close" -> rounds.close(change, c.attemptId());
+            case "round.reopen" -> rounds.reopen(change, c.attemptId());
+            case "round.next" -> rounds.next(change, c.attemptId());
+            case "judge" -> rounds.judge(change, c.attemptId(), c.choice("result", RoundService.Result.class),
+                    c.has("points") ? c.number("points", -10_000, 10_000) : null);
+            case "timer.start" -> rounds.startTimer(change, c.number("seconds", 1, 600));
+            case "timer.hold" -> rounds.holdTimer(change, c.flag("held"));
+            case "timer.add" -> rounds.addTime(change, c.number("seconds", 1, 600));
+            case "score.adjust" -> scores.adjust(change, c.uuid("participantId"), c.number("delta", -10_000, 10_000),
+                    c.text("action", 20), c.text("note", 80));
+            case "score.undo" -> scores.undo(change, c.uuid("entryId"));
+            case "participant.status" -> {
+                Participant.Status status = c.choice("status", Participant.Status.class);
+                if (status == Participant.Status.PENDING) throw new Rejection(RejectionCode.INVALID);
+                participants.setStatus(change, c.uuids("ids"), status);
+            }
+            case "participant.rename" -> participants.rename(change, c.uuid("participantId"), DisplayName.of(c.text("name", 100)));
+            case "entries.lock" -> {
+                boolean locked = c.flag("locked");
+                jdbc.sql("UPDATE rooms SET locked = ? WHERE id = ?").param(locked).param(change.room().id()).update();
+                events.append(change, Kind.EVENT, locked ? "Entries locked" : "Entries unlocked");
+            }
+            case "display.set" -> setDisplay(change, c);
+            default -> throw new IllegalStateException("No handler for " + c.type());
+        }
+    }
+
+    private void setDisplay(Change change, Command c) {
+        Room room = change.room();
+        String scene = c.has("scene") ? c.text("scene", 20) : room.scene();
+        if (!SCENES.contains(scene)) throw new Rejection(RejectionCode.INVALID, "There is no such scene");
+        jdbc.sql("UPDATE rooms SET scene = ?, announcement = ?, hide_scores = ? WHERE id = ?")
+                .param(scene)
+                .param(c.has("announcement") ? c.text("announcement", 60) : room.announcement())
+                .param(c.has("hideScores") ? c.flag("hideScores") : room.hideScores())
+                .param(room.id()).update();
+        events.append(change, Kind.QUIET, "");
+    }
+
+    /**
+     * Closes rounds whose time is up, with no browser involved. Deadlines are in
+     * the database, so this also catches up after a restart.
+     */
+    @Scheduled(fixedDelay = 250)
+    void sweepTimers() {
+        for (UUID roomId : jdbc.sql("SELECT id FROM rooms WHERE timer_ends_at <= ?").param(time(clock.instant())).query(UUID.class).list()) {
+            try {
+                transaction.executeWithoutResult(tx -> {
+                    Room room = rooms.lock(roomId);
+                    if (rounds.expireTimer(new Change(room, clock.instant(), null, "Timer"))) publisher.publishAfterCommit(roomId);
+                });
+            } catch (RuntimeException e) {
+                // One broken room must not stop the timers of the others. Tried again next sweep.
+                log.error("Could not expire the timer of room {}", roomId, e);
+            }
+        }
+    }
+}

@@ -32,7 +32,7 @@ Three directions were mocked up (see `/design/concepts`): **Rack** (broadcast eq
 
 ## How the research reports were used
 
-The two reports in `docs/` concern a road-safety data site, not live events, so only transferable points were applied. Their evidence does not show that this design works.
+The two reports concerned a road-safety data site, not live events, so only transferable points were applied. Their evidence does not show that this design works. What was kept is in [UX principles](ux-principles.md).
 
 | Point carried over | Applied as |
 |---|---|

@@ -1,0 +1,97 @@
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { Link, useParams } from 'react-router'
+import { useToast } from '../../components/Toasts'
+import { buttonClass, Empty } from '../../components/ui'
+import { rejection } from '../../domain/messages'
+import type { Actor, Command, Organizer, Permission } from '../../domain/types'
+import { Connecting, Missing, Shell, useTitle } from '../../app/Shell'
+import { service, useConnection } from '../../services/hooks'
+import { normaliseCode } from '../../domain/roomCode'
+import { Console } from './Console'
+import { HostContext } from './context'
+import { Lobby } from './Lobby'
+import { Results } from './Results'
+import './host.css'
+
+const HOST: Actor = { kind: 'host', id: 'host', name: 'Host' }
+
+export function HostRoom({ code, actor, organizer }: { code: string; actor: Actor; organizer?: Organizer }) {
+  const { room, link, refused, send: transmit } = useConnection(code, 'host', organizer?.token)
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const inFlight = useRef(new Set<string>())
+  const isHost = actor.kind === 'host'
+
+  useTitle(room ? `${isHost ? 'Host' : 'Co-host'}: ${room.config.name}` : 'Host')
+
+  const send = useCallback(
+    async (command: Command) => {
+      // A double click or a repeated key must not send the same command twice.
+      const signature = JSON.stringify(command)
+      if (inFlight.current.has(signature)) return false
+      inFlight.current.add(signature)
+      setBusy(true)
+      try {
+        const result = await transmit(command)
+        if (!result.ok) {
+          const copy = rejection(result.code)
+          toast({ tone: result.code === 'ALREADY_DONE' ? 'hold' : 'stop', title: result.detail ?? copy.title, text: copy.next })
+        }
+        return result.ok
+      } finally {
+        inFlight.current.delete(signature)
+        setBusy(inFlight.current.size > 0)
+      }
+    },
+    [transmit, toast],
+  )
+
+  const value = useMemo(
+    () =>
+      room && {
+        room,
+        actor,
+        isHost,
+        link,
+        busy,
+        send,
+        can: (p: Permission) => isHost || !!organizer?.permissions.includes(p),
+      },
+    [room, actor, isHost, link, busy, send, organizer],
+  )
+
+  if (refused === 'UNAUTHORIZED')
+    return (
+      <Shell narrow>
+        <Empty title="This browser isn’t hosting that room" actions={<Link className={buttonClass({ variant: 'primary' })} to={`/recover?code=${code}`}>Use the recovery key</Link>}>
+          Open it in the browser that created it, or take over with the recovery key. If someone just recovered the room, it has moved to their browser.
+        </Empty>
+      </Shell>
+    )
+  if (refused === 'EXPIRED')
+    return <Missing title="This event can no longer be recovered">Its retention period has ended and its history has been removed.</Missing>
+  if (refused) return <Missing title="No room with that code">Check the code. Old rooms are deleted.</Missing>
+  if (!value) return <Connecting link={link} />
+  const { status, startedAt, phase } = value.room
+
+  if (status === 'suspended')
+    return (
+      <Shell narrow>
+        <Empty title="This room has been suspended" actions={<Link className={buttonClass()} to="/workspace">Your events</Link>}>
+          Nothing can be played or changed. Scores and history are kept as they were.
+        </Empty>
+      </Shell>
+    )
+
+  return (
+    <HostContext.Provider value={value}>
+      {isHost && service.HostExtras && <service.HostExtras room={value.room} />}
+      {status === 'finished' ? <Results /> : !startedAt && phase === 'lobby' ? <Lobby /> : <Console />}
+    </HostContext.Provider>
+  )
+}
+
+export function HostPage() {
+  const code = normaliseCode(useParams().code ?? '')
+  return <HostRoom code={code} actor={HOST} />
+}

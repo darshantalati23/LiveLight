@@ -1,0 +1,54 @@
+# The whole application on one machine: docker compose up --build --wait
+# Every value has a local-only default. Copy .env.example to .env to change them.
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: livelight
+      POSTGRES_USER: livelight
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-local-only}
+    volumes:
+      - db:/var/lib/postgresql
+    ports:
+      # This machine only, for psql or a server started outside Docker.
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    healthcheck:
+      test: pg_isready -U livelight -d livelight
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  server:
+    build: server
+    environment:
+      LIVELIGHT_DB_URL: jdbc:postgresql://db:5432/livelight
+      LIVELIGHT_DB_PASSWORD: ${DB_PASSWORD:-local-only}
+      LIVELIGHT_SECURE_COOKIES: ${LIVELIGHT_SECURE_COOKIES:-false}
+      LIVELIGHT_ALLOWED_ORIGINS: ${LIVELIGHT_ALLOWED_ORIGINS:-}
+      # Only nginx can reach this container, so its X-Real-IP can be trusted.
+      LIVELIGHT_BEHIND_PROXY: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: wget -qO- http://127.0.0.1:8080/actuator/health
+      interval: 5s
+      start_period: 60s
+      retries: 10
+    restart: unless-stopped
+
+  web:
+    build: web
+    ports:
+      - "${WEB_PORT:-8000}:80"
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      test: wget -qO- http://127.0.0.1/
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  db:

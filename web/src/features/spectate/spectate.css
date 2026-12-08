@@ -1,0 +1,5 @@
+.watch { display: flex; flex-direction: column; gap: var(--s-4); max-width: 520px; margin: 0 auto; padding: var(--s-4) var(--s-4) calc(env(safe-area-inset-bottom) + var(--s-7)); }
+.watch h1 { font-size: var(--t-xl); }
+.watch h2 { font-size: var(--t-l); margin-bottom: var(--s-2); }
+.watch__now p { margin-top: var(--s-2); font-size: var(--t-2xl); font-weight: 800; font-stretch: 80%; line-height: 1.1; overflow-wrap: anywhere; }
+.watch__announce { padding: var(--s-3) 0; border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); }

@@ -1,44 +1,18 @@
-# Frontend handoff
+# Frontend guide
 
 ## The boundary
 
-UI code depends on [`CompetitionService`](../../src/services/competitionService.ts) and the types in [`domain/types.ts`](../../src/domain/types.ts). The binding is one line, `export const service = mockService` in `services/hooks.ts`.
+Screens depend on [`CompetitionService`](../../web/src/services/competitionService.ts) and [`domain/types.ts`](../../web/src/domain/types.ts). `main.tsx` binds one of two implementations when the app is built:
 
-Not yet behind that interface, and to be removed or replaced when the real client arrives:
+| | Live | Demonstration |
+|---|---|---|
+| Command | `npm run dev`, `npm run build` | `npm run demo`, `npm run build:demo` |
+| Code | `services/live` | `services/mock` |
+| Truth | The server | A rules engine in browser storage |
 
-| Import | Used by |
-|---|---|
-| `services/mock/demoPlayers` | Host page (simulated contestants) |
-| `services/mock/store` fault flags | `hooks.useLink`, report and replay "history unavailable" |
-| `services/mock/mockService.normaliseCode` | Pages reading codes from the URL. Move to `domain/` |
-| `services/mock/seed` names | State gallery fixtures |
+`services/live/protocol.ts` turns the server's messages into the `Room` the screens already used. Parts a role is not sent are left empty.
 
-## Suggested Spring Boot surface
-
-| Client call | Transport |
-|---|---|
-| `createEvent` | `POST /api/rooms` |
-| `preview` | `GET /api/rooms/{code}/preview` |
-| `recover` | `POST /api/rooms/{code}/recover` |
-| `listEvents` | `GET /api/events` (authenticated or guest-session scoped) |
-| `platform`, `setPlatform` | `GET`, `PUT /api/admin/platform` |
-| `send(code, command)` | WebSocket send to `/app/rooms/{code}/commands`, acknowledged per command |
-| `subscribe`, `getSnapshot` | WebSocket subscription; snapshot on connect, then updates |
-| `leave` | Replaced by server-side disconnect detection and heartbeats |
-
-## What the server must own
-
-The mock does these in the browser. None of them may be trusted from a client.
-
-1. **Arbitration.** Order buzzes by server receipt, on a single serialised path per room.
-2. **Idempotency.** `buzz` and `judge` carry `question` and `attempt`; reject stale or repeated ones. Add a client command id for retries.
-3. **Authorisation.** Derive the actor from the session, never from the payload. Reproduce `MODERATOR_NEEDS` in `engine.ts`.
-4. **Timers.** The server expires them. Send `endsAt` with server time so clients can correct clock skew; the prototype assumes one clock.
-5. **Presence**, including the host's (`hostAway`).
-6. **Projections per role.** The mock gives every tab the whole `Room`. A participant must never receive `recoveryKey`, `passcode`, organiser `token`s or other people's private data.
-7. **Credentials.** Hash passcodes and recovery keys; rate-limit joins and passcode attempts; sign and expire invitation tokens.
-8. **Input.** Validate and filter display names; clamp numbers. Escape formula characters in CSV (see `exports.ts`).
-9. **Retention and audit.**
+`isDemo` hides controls the server does not support. Pages that exist only in the demonstration are in `app/DemoRoutes.tsx`.
 
 ## Command lifecycle in the UI
 
@@ -48,11 +22,13 @@ press ──▶ pending ("Sending…") ──▶ acknowledged: new snapshot arri
 offline ──▶ nothing is sent; last snapshot is frozen ──▶ recovering ──▶ fresh snapshot
 ```
 
+What is resent after a lost connection is in [ws-protocol.md](../ws-protocol.md).
+
 The UI never applies a change optimistically.
 
 ## Rules engine
 
-[`domain/engine.ts`](../../src/domain/engine.ts) is `(room, command, actor, now) → result`, with no side effects. [`engine.test.ts`](../../src/domain/engine.test.ts) is the behavioural specification to port. `domain/selectors.ts` derives eligibility, standings and ranks.
+[`domain/engine.ts`](../../web/src/domain/engine.ts) runs the demonstration only: `(room, command, actor, now) → result`, with no side effects. The server has its own rules in Java. `domain/selectors.ts` serves both.
 
 ## Reusable components
 

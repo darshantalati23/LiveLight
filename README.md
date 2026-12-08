@@ -2,81 +2,89 @@
 
 A browser-based buzzer and scoreboard for quizzes and live competitions. Phones are the buzzers; the host runs the desk; a projector shows the room what is happening.
 
-**This is a frontend prototype.** There is no backend. A local mock stands in for the server and synchronises tabs of one browser. It does not connect different devices.
+The server decides who was first, inside a PostgreSQL transaction. Scores survive a restart, and a phone that drops out comes back to the right state.
 
-## Run it
+Java 21, Spring Boot, PostgreSQL, WebSocket, React, TypeScript.
 
-Needs Node 22.12 or newer.
+## Run everything
+
+With Docker:
 
 ```bash
+docker compose up --build --wait
+```
+
+Open http://localhost:8000. Phones on the same Wi-Fi use `http://<this computer's address>:8000`. Data is kept in a Docker volume. To change ports or the password, copy `.env.example` to `.env` first.
+
+## Run it for development
+
+Needs Java 21, Node 22.12 or newer, and PostgreSQL. `docker compose up db --wait` starts one on port 5433.
+
+```bash
+cd server
+export LIVELIGHT_DB_URL=jdbc:postgresql://localhost:5433/livelight
+export LIVELIGHT_DB_PASSWORD=local-only
+export LIVELIGHT_SECURE_COOKIES=false
+./mvnw spring-boot:run      # http://localhost:8080, applies migrations on start
+```
+
+```bash
+cd web
 npm install
-npm run dev        # http://localhost:5173
-npm test           # competition rules
-npm run build      # type-check and production build
-npm run preview    # serve the build
+npm run dev                 # http://localhost:5173, passes /api to the server
 ```
 
-## Try a whole event (about five minutes)
+In PowerShell, write `$env:LIVELIGHT_DB_URL = "..."` and `.\mvnw.cmd spring-boot:run`.
 
-1. Open `/create`, type a name, press **Create and open lobby**.
-2. Demonstration players join by themselves.
-3. Open `/join/<CODE>` **in a new tab** and join under your own name. Each new tab is a separate player.
-4. Optionally open `/display/<CODE>` in a third tab.
-5. In the host tab: **Start competition**, then **A** to open the buzzer.
-6. Buzz from the player tab. Demo players press after about three seconds, so you can win.
-7. Judge with **C** (correct) or **X** (incorrect). **N** moves on.
-8. Open `/dev/scenarios` to drop your player's connection and restore it.
-9. **Finish…** in the host header, then open the report and replay.
+Migrations are in `server/src/main/resources/db/migration`. Flyway applies new ones at every start. Never edit one that has been released; add the next number.
 
-If the phone view is what you want to judge, use your browser's device toolbar at 360 or 390 px.
+| Variable | Default | |
+|---|---|---|
+| `LIVELIGHT_DB_URL`, `_DB_USER`, `_DB_PASSWORD` | local `livelight`, no password | PostgreSQL |
+| `PORT` | 8080 | |
+| `LIVELIGHT_SECURE_COOKIES` | `true` | `false` only for plain HTTP |
+| `LIVELIGHT_ALLOWED_ORIGINS` | empty | Extra page origins, comma-separated |
+| `LIVELIGHT_BEHIND_PROXY` | `false` | Trust `X-Real-IP`. Only if a proxy that sets it is the only way in |
 
-## Addresses
+## Play a round
 
-| Address | What it is |
-|---|---|
-| `/` | Join by code, create, practise |
-| `/create` | Quick play and advanced event setup |
-| `/host/:code` | Lobby, then control desk, then results |
-| `/cohost/:code/:token` | Invited co-organiser, limited by permission |
-| `/join/:code`, `/play/:code` | Participant |
-| `/display/:code` | Projector |
-| `/watch/:code` | Spectator, read-only |
-| `/workspace`, `/recover` | Event list, templates, guest recovery |
-| `/reports/:code`, `/replay/:code` | After the event |
-| `/admin` | Platform operations (not hosting) |
-| `/design` | Design directions, wireframes, system, state gallery, future modes |
-| `/dev/scenarios` | **Development builds only.** Failure injection |
+1. Open `/create`, type a name, press **Create and open lobby**. Keep the recovery key.
+2. On two other devices (or a private window and another browser), open `/join/<CODE>`. One browser is one player.
+3. Open `/display/<CODE>` on the projector.
+4. **Start competition**, then **A** opens the buzzer. Judge with **C** or **X**. **N** moves on.
 
-Seeded demo codes: `QUEST` (open, teams), `PASS7` (passcode `tiger`), `FULL7` (full), `SHUT7` (entries closed), `PAST7` (expired), `KT9MX` and `R4WCE` (finished, for reports).
+## Demonstration mode
 
-## What is real, simulated, or only a concept
+`cd web && npm run demo` runs the original browser-only simulation, with simulated players and no server. It is a separate build: the live app contains none of it and never falls back to it. There, each tab is a player, `QUEST` is a ready-made room, and `/dev/scenarios` fakes failures.
 
-| | |
-|---|---|
-| **Implemented** | The screens and interactions above; classic, ranked and rebound modes; teams and team buzz policies; stages and qualification; timers; practice rounds; participant moderation; append-only scoring with undo; co-host permissions; CSV and JSON export; replay |
-| **Simulated** | The server (browser storage plus a pure rules engine), multi-tab sync, network delay and failures, demonstration players, connection state, guest recovery, administrator data |
-| **Concept only** | Rapid-fire and reaction challenge (run locally, not tied to a room), multiple choice, polling, knockout, registered accounts, PDF export (browser print), abuse events, service health |
+| | Live | Demonstration |
+|---|---|---|
+| Classic buzzer, practice, reopening, scoring, undo, timers, pause, big screen, spectators, recovery, standings CSV | Yes | Yes |
+| Teams, ranked and rebound modes, several stages, co-organisers, reports, replay, templates, admin screens, design lab | No | Yes |
 
-Nothing has been user-tested or audited with assistive technology.
+## Tests
 
-## Structure
+```bash
+cd web && npm test
+cd server && ./mvnw verify
+```
+
+Browser tests, databases and what each test proves: [docs/testing.md](docs/testing.md).
+
+## Layout
 
 ```
-src/
-  domain/       types and competition rules (pure, tested)
-  services/     CompetitionService interface, hooks, and the local mock
-  design/       tokens, base styles, components
-  components/   shared UI
-  features/     one folder per experience
-docs/design/    architecture, rationale, screen inventory, handoff
-docs/           the two research reports that informed the design brief
+server/   Spring Boot, one package per responsibility
+web/      React app; services/live is the real client, services/mock the simulation
+docs/     how it works and why
 ```
 
 ## Documents
 
-- [Information architecture](docs/design/information-architecture.md)
-- [Design rationale and quality review](docs/design/design-rationale.md)
-- [Screen inventory](docs/design/screen-inventory.md)
-- [Frontend handoff](docs/design/handoff.md)
+- [Product requirements](docs/prd.md) · [Architecture](docs/architecture.md) · [Decisions](docs/adr)
+- [Rules and states](docs/domain-and-state-machine.md) · [Fairness](docs/fairness-model.md) · [Database](docs/database-design.md)
+- [REST API](docs/api-contract.md) · [WebSocket protocol](docs/ws-protocol.md) · [Security](docs/security-model.md)
+- [Testing](docs/testing.md)
+- Design: [principles](docs/design/ux-principles.md), [rationale](docs/design/design-rationale.md), [information architecture](docs/design/information-architecture.md), [screens](docs/design/screen-inventory.md), [frontend guide](docs/design/handoff.md)
 
-Fonts: Archivo and IBM Plex Mono (SIL Open Font License), installed through Fontsource. The design-direction mock-ups also load IBM Plex Sans, Bricolage Grotesque, Newsreader and Instrument Sans.
+Fonts: Archivo and IBM Plex Mono (SIL Open Font License), through Fontsource. The design lab also loads IBM Plex Sans, Bricolage Grotesque, Newsreader and Instrument Sans.

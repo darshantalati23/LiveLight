@@ -1,0 +1,148 @@
+package app.livelight.support;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import app.livelight.support.Live.Ack;
+
+/**
+ * Runs the whole server against a real PostgreSQL: the one in LIVELIGHT_TEST_DB_URL
+ * if set, otherwise a throwaway Docker container. Never an in-memory substitute.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"livelight.secure-cookies=false", "livelight.behind-proxy=true"})
+@Import(ServerTest.TestClock.class)
+public abstract class ServerTest {
+
+    protected record Db(String url, String user, String password) {
+    }
+
+    protected static final Db DB = database();
+
+    private static Db database() {
+        String url = System.getenv("LIVELIGHT_TEST_DB_URL");
+        if (url != null) return new Db(url, System.getenv().getOrDefault("LIVELIGHT_TEST_DB_USER", "livelight"),
+                System.getenv().getOrDefault("LIVELIGHT_TEST_DB_PASSWORD", ""));
+        var container = new PostgreSQLContainer("postgres:18-alpine");
+        container.start();
+        return new Db(container.getJdbcUrl(), container.getUsername(), container.getPassword());
+    }
+
+    @DynamicPropertySource
+    static void useDatabase(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", DB::url);
+        registry.add("spring.datasource.username", DB::user);
+        registry.add("spring.datasource.password", DB::password);
+    }
+
+    @TestConfiguration
+    static class TestClock {
+        @Bean
+        @Primary
+        MovableClock movableClock() {
+            return new MovableClock();
+        }
+    }
+
+    @LocalServerPort
+    protected int port;
+    @Autowired
+    protected MovableClock clock;
+    @Autowired
+    protected JdbcClient jdbc;
+
+    protected Browser browser() {
+        return new Browser(port);
+    }
+
+    protected static Map<String, Object> settings(Map<String, ?> changes) {
+        Map<String, Object> s = new HashMap<>(Map.of("name", "Test quiz", "capacity", 100, "lateJoin", true, "requireApproval", false,
+                "passcode", "", "leaderboard", "live", "spectators", true, "questionSeconds", 0, "answerSeconds", 0));
+        s.put("questions", 10);
+        s.put("scoring", Map.of("correct", 10, "incorrect", -5, "partial", 5));
+        s.putAll(changes);
+        return s;
+    }
+
+    /** A room with its host connected. */
+    protected class Game {
+        public final Browser hostBrowser = browser();
+        public final String code;
+        public final String recoveryKey;
+        public final Live host;
+
+        public Game() {
+            this(Map.of());
+        }
+
+        public Game(Map<String, ?> changes) {
+            Browser.Response created = hostBrowser.post("/rooms", settings(changes));
+            if (created.status() != 201) throw new AssertionError(created);
+            code = created.body().path("code").stringValue();
+            recoveryKey = created.body().path("recoveryKey").stringValue();
+            host = hostBrowser.live(code, "host");
+            host.first();
+        }
+
+        public Browser player(String name) {
+            Browser b = browser();
+            Browser.Response joined = b.join(code, name);
+            if (joined.status() != 204) throw new AssertionError(joined);
+            return b;
+        }
+
+        public Live playing(String name) {
+            return player(name).live(code, "participant");
+        }
+
+        public void start() {
+            ok(host.send("event.start"));
+        }
+
+        /** Opens the buzzer and returns the attempt's id. */
+        public String arm() {
+            ok(host.send("round.arm", null, Map.of("practice", false)));
+            return host.untilPhase("armed").at("/game/round/id").stringValue();
+        }
+
+        public Ack judge(String attemptId, String result) {
+            return host.send("judge", attemptId, Map.of("result", result));
+        }
+
+        public void next(String attemptId) {
+            ok(host.send("round.next", attemptId, Map.of()));
+            host.untilPhase("ready");
+        }
+
+        public long score(String name) {
+            for (var row : browser().get("/rooms/" + code + "/snapshot?role=spectator").body().at("/game/standings"))
+                if (row.path("name").stringValue().equals(name)) return row.path("score").longValue();
+            throw new AssertionError("No score for " + name);
+        }
+
+        public long count(String table) {
+            return jdbc.sql("SELECT count(*) FROM " + table + " t JOIN rooms r ON r.id = t.room_id WHERE r.code = ?")
+                    .param(code).query(Long.class).single();
+        }
+    }
+
+    protected static void ok(Ack ack) {
+        if (!ack.accepted()) throw new AssertionError("Refused: " + ack);
+    }
+
+    protected static Ack buzz(Live player, String attemptId) {
+        return player.send("buzz", attemptId, Map.of());
+    }
+}
