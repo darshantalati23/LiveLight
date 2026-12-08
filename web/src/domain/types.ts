@@ -204,6 +204,8 @@ export interface Organizer {
   permissions: Permission[]
   token: string
   accepted: boolean
+  /** When an unused invitation stops working. */
+  inviteExpiresAt?: number | null
 }
 
 export type RoomStatus = 'open' | 'finished' | 'suspended' | 'expired'
@@ -236,6 +238,10 @@ export interface Room {
   log: LogEntry[]
   display: DisplayState
   organizers: Organizer[]
+  /** Set when this desk belongs to a co-host. */
+  you?: Pick<Organizer, 'id' | 'name' | 'role' | 'permissions'>
+  /** Saved to an organiser's account. */
+  owned?: boolean
   hostName: string
   /** Lets a guest host reclaim the room. The real server shows it once, so it is usually empty. */
   recoveryKey: string
@@ -328,6 +334,15 @@ export type RejectionCode =
   | 'RATE_LIMITED'
   | 'COMMAND_ID_CONFLICT'
   | 'BAD_ORIGIN'
+  | 'SIGNED_OUT'
+  | 'BAD_LOGIN'
+  | 'FORBIDDEN'
+  | 'CONFIRM_PASSWORD'
+  | 'BAD_CODE'
+  | 'BAD_INVITATION'
+  | 'ACCOUNTS_CLOSED'
+  | 'GUESTS_OFF'
+  | 'EMAIL_TAKEN'
   | 'SERVER_ERROR'
   /** The link dropped before the answer came back. */
   | 'UNCONFIRMED'

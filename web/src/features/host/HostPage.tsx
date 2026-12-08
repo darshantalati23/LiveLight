@@ -16,8 +16,10 @@ import './host.css'
 
 const HOST: Actor = { kind: 'host', id: 'host', name: 'Host' }
 
-export function HostRoom({ code, actor, organizer }: { code: string; actor: Actor; organizer?: Organizer }) {
-  const { room, link, refused, send: transmit } = useConnection(code, 'host', organizer?.token)
+/** @param invited the demonstration's co-host. The real server says who a co-host is in `room.you` */
+export function HostRoom({ code, actor, organizer: invited, role = 'host' }: { code: string; actor: Actor; organizer?: Organizer; role?: 'host' | 'cohost' }) {
+  const { room, link, refused, send: transmit } = useConnection(code, role, invited?.token)
+  const organizer = invited ?? room?.you
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(new Set<string>())
@@ -55,6 +57,7 @@ export function HostRoom({ code, actor, organizer }: { code: string; actor: Acto
         room,
         actor,
         isHost,
+        organizer,
         link,
         busy,
         send,
@@ -63,11 +66,19 @@ export function HostRoom({ code, actor, organizer }: { code: string; actor: Acto
     [room, actor, isHost, link, busy, send, organizer],
   )
 
+  if (refused === 'UNAUTHORIZED' && role === 'cohost')
+    return (
+      <Shell narrow>
+        <Empty title="You no longer have access to this competition" actions={<Link className={buttonClass()} to="/">Home</Link>}>
+          The host may have removed you or sent you a newer link. Ask them for a new invitation if you still need to help.
+        </Empty>
+      </Shell>
+    )
   if (refused === 'UNAUTHORIZED')
     return (
       <Shell narrow>
-        <Empty title="This browser isn’t hosting that room" actions={<Link className={buttonClass({ variant: 'primary' })} to={`/recover?code=${code}`}>Use the recovery key</Link>}>
-          Open it in the browser that created it, or take over with the recovery key. If someone just recovered the room, it has moved to their browser.
+        <Empty title="This browser isn’t hosting that room" actions={<><Link className={buttonClass({ variant: 'primary' })} to={`/recover?code=${code}`}>Use the recovery key</Link><Link className={buttonClass()} to="/workspace">Your events</Link></>}>
+          Open it in the browser that created it, sign in to the account it’s saved in, or take over with the recovery key. If someone just recovered the room, it has moved to their browser.
         </Empty>
       </Shell>
     )

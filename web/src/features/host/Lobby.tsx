@@ -5,6 +5,8 @@ import { Brand, Button, buttonClass, Check, CopyButton, joinUrl, Notice, Qr, Seg
 import { rejection } from '../../domain/messages'
 import { activeParticipants, isTeamEvent, MODE_LABEL } from '../../domain/selectors'
 import { service } from '../../services/hooks'
+import { request, useAccount } from '../../services/live/api'
+import { CrewPanel } from './CrewPanel'
 import { useHost } from './context'
 import { StagesPanel } from './panels'
 import { isDemo } from '../../services/mode'
@@ -47,15 +49,42 @@ function RecoveryKey() {
   )
 }
 
+/** Moves a guest room into the signed-in account, which can then open it from anywhere. */
+export function SaveToAccount() {
+  const { room } = useHost()
+  const account = useAccount()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  if (room.owned) return <p className="small muted">Saved to an account. Its owner can open it from any device.</p>
+  if (!account?.me) return <p className="small muted"><Link to="/account">Sign in</Link> to keep this event in an account.</p>
+  return (
+    <div>
+      <Button
+        size="sm"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          const result = await request('POST', `/rooms/${room.code}/owner`)
+          setBusy(false)
+          if (result.ok) toast({ tone: 'go', title: 'Saved to your account' })
+          else toast({ tone: 'stop', title: result.detail ?? rejection(result.code).title, text: rejection(result.code).next })
+        }}
+      >
+        Save to my account
+      </Button>
+    </div>
+  )
+}
+
 export function Lobby() {
   const { room, send, can, isHost, link } = useHost()
-  const [tab, setTab] = useState<'people' | 'teams' | 'stages'>('people')
+  const [tab, setTab] = useState<'people' | 'teams' | 'stages' | 'crew'>('people')
   const [full, setFull] = useState(false)
   const count = activeParticipants(room).length
   const team = isTeamEvent(room)
   const eligible = room.eligibleCount ?? count
   const tabs = [{ value: 'people' as const, label: 'People' }, ...(team ? [{ value: 'teams' as const, label: 'Teams' }] : []),
-    ...(!isDemo && can('settings') ? [{ value: 'stages' as const, label: 'Stages' }] : [])]
+    ...(!isDemo && can('settings') ? [{ value: 'stages' as const, label: 'Stages' }] : []), ...(!isDemo && isHost ? [{ value: 'crew' as const, label: 'Crew' }] : [])]
 
   return (
     <div className="lobby">
@@ -97,6 +126,7 @@ export function Lobby() {
           />
         )}
         {isHost && <RecoveryKey />}
+        {isHost && !isDemo && <SaveToAccount />}
       </section>
 
       <section className="lobby__roster" aria-label="Participants">
@@ -104,7 +134,7 @@ export function Lobby() {
           <ReadinessLine />
           {tabs.length > 1 && <Segmented label="View" value={tab} onChange={setTab} options={tabs} />}
         </div>
-        <div className="lobby__scroll">{tab === 'stages' ? <StagesPanel onStageEnd={() => {}} /> : tab === 'teams' && team ? <TeamsManager /> : <PeopleTable />}</div>
+        <div className="lobby__scroll">{tab === 'crew' ? <CrewPanel /> : tab === 'stages' ? <StagesPanel onStageEnd={() => {}} /> : tab === 'teams' && team ? <TeamsManager /> : <PeopleTable />}</div>
 
         {can('rounds') && (
           <footer className="lobby__foot">

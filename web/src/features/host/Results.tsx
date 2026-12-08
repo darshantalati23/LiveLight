@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { Brand, Button, buttonClass, SignalBar, StandingsList } from '../../components/ui'
-import { activeParticipants, isTeamEvent, standings } from '../../domain/selectors'
+import { activeParticipants, anyPoints, isTeamEvent, standings } from '../../domain/selectors'
 import { isDemo } from '../../services/mode'
 import { download, fileSlug, standingsCsv } from '../workspace/exports'
 import { useHost } from './context'
+import { SaveToAccount } from './Lobby'
 import { duration, ScoreHistory, ScoresPanel } from './panels'
 
 export function Results() {
-  const { room, can } = useHost()
+  const { room, can, isHost } = useHost()
   const [editing, setEditing] = useState(false)
   const rows = standings(room)
   const winners = rows.filter((r) => r.rank === 1)
@@ -23,8 +24,8 @@ export function Results() {
       <SignalBar tone="ink" segments={36} />
       <header>
         <p className="eyebrow">Finished · {room.config.name}</p>
-        <h1 className="results__winner">{!room.scores.length ? 'No points scored' : winners.length > 1 ? `${winners.length}-way tie` : winners[0].name}</h1>
-        {room.scores.length > 0 && (
+        <h1 className="results__winner">{!anyPoints(room) ? 'No points scored' : winners.length > 1 ? `${winners.length}-way tie` : winners[0].name}</h1>
+        {anyPoints(room) && (
           <p className="results__line">
             {winners.length > 1 ? `${winners.map((w) => w.name).join(', ')} share first place` : 'Winner'} with {winners[0].score} points.
           </p>
@@ -35,7 +36,7 @@ export function Results() {
       </header>
 
       <div className="row row--wrap results__actions">
-        {isDemo && (
+        {(isDemo || can('history')) && (
           <>
             <Link className={buttonClass({ variant: 'primary' })} to={`/reports/${room.code}`}>Full report</Link>
             <Link className={buttonClass()} to={`/replay/${room.code}`}>Replay</Link>
@@ -43,8 +44,10 @@ export function Results() {
         )}
         <Button icon="download" onClick={() => download(`${fileSlug(room)}-standings.csv`, standingsCsv(room), 'text/csv')}>Standings CSV</Button>
         <a className={buttonClass()} href={`/display/${room.code}`} target="_blank" rel="noreferrer">Podium on the big screen</a>
-        {isDemo && <Link className={buttonClass({ variant: 'quiet' })} to={`/create?from=${room.code}`}>Run it again</Link>}
+        {isHost && <Link className={buttonClass({ variant: 'quiet' })} to={`/create?from=${room.code}`}>Run it again</Link>}
       </div>
+
+      {isHost && !isDemo && <SaveToAccount />}
 
       <section className="section">
         <h2>Final standings</h2>

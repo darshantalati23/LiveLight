@@ -31,6 +31,15 @@ export const REJECTIONS: Record<RejectionCode, { title: string; next: string }> 
   BAD_ORIGIN: { title: 'This address isn’t allowed', next: 'Open LiveLight at its usual address.' },
   SERVER_ERROR: { title: 'Something went wrong on the server', next: 'Check the screen before trying again.' },
   UNCONFIRMED: { title: 'The connection dropped before this was confirmed', next: 'Check the screen to see whether it went through.' },
+  SIGNED_OUT: { title: 'You’re signed out', next: 'Sign in and try again.' },
+  BAD_LOGIN: { title: 'That email and password don’t match', next: 'Check both and try again.' },
+  FORBIDDEN: { title: 'You don’t have permission for that', next: 'The host can change what you’re allowed to do.' },
+  CONFIRM_PASSWORD: { title: 'Enter your password again', next: 'Administration needs it once an hour.' },
+  BAD_CODE: { title: 'That code doesn’t work', next: 'It may have been used already or be too old. Ask for a new one.' },
+  BAD_INVITATION: { title: 'This invitation no longer works', next: 'Each link works once, for a day. Ask the host for a new one.' },
+  ACCOUNTS_CLOSED: { title: 'New accounts are closed', next: 'You can still play with a room code.' },
+  GUESTS_OFF: { title: 'Sign in to create an event', next: 'Creating events without an account is switched off here.' },
+  EMAIL_TAKEN: { title: 'That email already has an account', next: 'Sign in instead.' },
   MAINTENANCE: { title: 'New events are paused for maintenance', next: 'Running events are not affected. Try again later.' },
 }
 

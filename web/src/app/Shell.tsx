@@ -3,6 +3,8 @@ import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { Link, NavLink } from 'react-router'
 import { Brand, buttonClass, Empty } from '../components/ui'
+import { useAccount } from '../services/live/api'
+import { isDemo } from '../services/mode'
 import type { Link as LiveLink } from '../services/competitionService'
 
 export function useTitle(title: string) {
@@ -12,6 +14,7 @@ export function useTitle(title: string) {
 }
 
 export function Shell({ children, narrow, className = '' }: { children: ReactNode; narrow?: boolean; className?: string }) {
+  const account = useAccount()
   return (
     <>
       <header className="topbar">
@@ -20,6 +23,7 @@ export function Shell({ children, narrow, className = '' }: { children: ReactNod
           <NavLink to="/create">Create</NavLink>
           <NavLink to="/workspace">Your events</NavLink>
           <NavLink to="/practice">Practice</NavLink>
+          {!isDemo && <NavLink to="/account">{account?.me ? 'Account' : 'Sign in'}</NavLink>}
         </nav>
       </header>
       <main className={`page${narrow ? ' page--narrow' : ''} ${className}`}>{children}</main>

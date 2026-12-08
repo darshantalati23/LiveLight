@@ -1,6 +1,7 @@
 /** Messages as the server defines them. See docs/ws-protocol.md and server live/Views.java. */
 import { DEFAULT_CONFIG, makeStage } from '../../domain/engine'
 import type { Buzz, Command, DisplayState, LeaderboardVisibility, LogEntry, LogKind, Participant, ParticipantStatus, Phase, RejectionCode, Room, Round, ScoreEntry, ScoringRules, Stage, Team, Timer } from '../../domain/types'
+import type { Cohost } from './api'
 
 type WireStanding = { participantId: string; name: string; score: number; rank: number; tied: boolean }
 type WireBuzz = { id: string; participantId: string; name: string; contestantId: string; contestantName: string; position: number; offsetMs: number; state: Buzz['state']; points: number | null }
@@ -70,7 +71,7 @@ export interface WireView {
     answerSeconds: number
     scoring: ScoringRules
   }
-  scores?: (Omit<ScoreEntry, 'by' | 'contestantId' | 'stageId'> & { contestantId?: string; stageId?: string })[]
+  scores?: (Omit<ScoreEntry, 'by' | 'contestantId' | 'stageId'> & { by?: string; contestantId?: string; stageId?: string })[]
   log?: { seq: number; at: number; kind: LogKind; data: { text: string; by: string; question: number; attempt: number; phase: Phase; practice: boolean; participantId: string | null; result: LogEntry['result'] | null; stageId?: string } }[]
   teams?: (Pick<Team, 'id' | 'name'> & Partial<Team>)[]
   stages?: WireStage[]
@@ -79,6 +80,9 @@ export interface WireView {
   previous?: Room['previousAttempts']
   eligibleCount?: number
   selfSelectTeams?: boolean
+  you?: Room['you'] | null
+  cohosts?: Cohost[]
+  owned?: boolean
 }
 
 export type ServerMessage =
@@ -161,7 +165,7 @@ export function toRoom(view: WireView, secrets: Secrets, clockOffset: number): R
       buzzes: queue.map((b) => ({ ...b, contestantId: b.contestantId ?? b.participantId, points: b.points ?? undefined })),
     },
     timer: game.timer && { ...game.timer, endsAt: game.timer.endsAt && game.timer.endsAt - clockOffset },
-    scores: (view.scores ?? []).map((s) => ({ ...s, contestantId: s.contestantId ?? s.participantId ?? '', stageId: s.stageId ?? stageId, by: 'Host' })),
+    scores: (view.scores ?? []).map((s) => ({ ...s, contestantId: s.contestantId ?? s.participantId ?? '', stageId: s.stageId ?? stageId, by: s.by ?? 'Host' })),
     standings: mapRows(game.standings ?? []),
     stageBoards: Object.fromEntries(Object.entries(view.stageBoards ?? { [stageId]: game.stageStandings ?? [] }).map(([id, rows]) => [id, mapRows(rows)])),
     myEligibility: me?.buzzBlocked === undefined ? undefined : { blocked: me.buzzBlocked, position: me.queuePosition ?? null, selfSelectTeams: !!me.selfSelectTeams },
@@ -179,7 +183,9 @@ export function toRoom(view: WireView, secrets: Secrets, clockOffset: number): R
     })),
     myBuzzes: view.buzzes,
     display: game.display,
-    organizers: [],
+    organizers: (view.cohosts ?? []).map((c) => ({ ...c, token: '' })),
+    you: view.you ?? undefined,
+    owned: view.owned,
     hostName: 'Host',
     recoveryKey: secrets.recoveryKey ?? '',
     createdAt: game.createdAt,

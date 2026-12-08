@@ -46,3 +46,29 @@
   .topbar, .no-print { display: none; }
   .report .section { break-inside: avoid; }
 }
+
+.account > * + * { margin-top: var(--s-3); }
+.workspace__search { width: 200px; margin-left: auto; }
+.workspace__pages { justify-content: center; gap: var(--s-3); margin-top: var(--s-3); }
+.workspace__template { flex-wrap: wrap; }
+.workspace__unit { display: none; }
+@media (max-width: 600px) {
+  .workspace__unit { display: inline; }
+  /* A table row becomes a block, so its buttons are reachable without scrolling sideways. */
+  .workspace__table thead { display: none; }
+  .workspace__table tr { display: flex; flex-wrap: wrap; gap: 2px var(--s-3); padding: var(--s-3) 0; border-bottom: 1px solid var(--rule); }
+  .workspace__table td { padding: 0; border: 0; }
+  .workspace__table td:first-child, .workspace__table td:last-child { flex-basis: 100%; }
+  .workspace__actions { justify-content: flex-start; margin-top: var(--s-2); }
+  .workspace__search { width: 100%; }
+}
+
+.replay__moment[data-stale] { opacity: 0.55; }
+.report__compare { margin-bottom: var(--s-2); }
+.report__compare select { width: auto; max-width: 220px; }
+.report__downloads { position: relative; }
+.report__downloads summary { list-style: none; cursor: pointer; }
+.report__downloads ul { position: absolute; z-index: 5; right: 0; top: calc(100% + 4px); min-width: 180px; padding: var(--s-1); background: var(--paper-raised); border: 1.5px solid var(--ink); border-radius: var(--r-2); }
+.report__downloads a { display: block; padding: 6px var(--s-2); }
+@media (max-width: 760px) { .report__downloads ul { right: auto; left: 0; } }
+@media print { .report details:not([open]) { display: none; } }

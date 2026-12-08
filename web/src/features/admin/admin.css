@@ -25,3 +25,6 @@
   .admin__nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--rule); white-space: nowrap; }
   .admin__main { padding-inline: var(--s-3); }
 }
+
+.admin__pages { justify-content: center; gap: var(--s-3); margin-top: var(--s-3); }
+.admin__bar a { color: inherit; }
