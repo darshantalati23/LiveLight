@@ -1,5 +1,25 @@
 # Domain and state machine
 
+## Phase 2 competition rules
+
+The room owns stages and contestants. A contestant represents an individual or a team. A buzz records both the contestant and the person who pressed. The score ledger attributes points to the contestant and retains the contributor and answering opportunity for judged answers. Membership locks at event start. Captains and selected players can change between attempts, subject to the active stage's team policy.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Armed
+  Armed --> Capturing: first Ranked buzz
+  Armed --> Answering: Classic or Rebound winner
+  Capturing --> Answering: capture deadline
+  Answering --> Answering: Ranked incorrect or pass with queue remaining
+  Answering --> Resolved: final judgement
+  Armed --> Resolved: close or timeout
+  Resolved --> Armed: reopen with new attempt UUID
+```
+
+Ranked assigns positions in the order transactions take the room lock and accept each buzz. The first buzz starts the capture timer. A command processed at the deadline is too late. Pausing holds the window. Incorrect and passed answers advance the queue. Correct, partial and void resolve it. Rebound excludes contestants who answer incorrectly or pass across all attempts of the same question. A void or unanswered attempt is retryable. Partial and correct complete the question. Existing Classic reopen rules remain available.
+
+Stage settings become fixed at activation. The host can complete only a stage with no unfinished question or running timer. The next stage starts with an explicit, validated list of qualifiers, and its question counter begins at one. Overall scores accumulate across stages. Stage standings add entries for that stage, including compensating reversals of its original entries.
+
 ## Two lifecycles
 
 The room and the buzzer are separate state machines.
@@ -37,18 +57,18 @@ That second one is an **attempt**: one opening of the buzzer. A **round** is one
 
 | Frontend | Server |
 |---|---|
-| `stage` | `stages` row. Live rooms have exactly one |
+| `stage` | Current `stages` row, with upcoming and completed stages accessible to the host |
 | `round.question` | `rooms.question_number`, copied to the round when armed |
 | `round.attempt` | `attempts.number` |
 | `round.id` | `attempts.id`. Sent back with every buzz and judgement |
 | `round.practice` | `rounds.practice`. Uses the current question number but does not use it up |
-| `round.excluded` | Players with an `INCORRECT` buzz in this round |
+| `round.excluded` | Contestants with an incorrect answer in Classic, or an incorrect answer or pass in Rebound |
 
 ## Invariants
 
 | # | Rule | Kept by |
 |---|---|---|
-| 1 | An attempt has at most one accepted buzz | Room lock, conditional `UPDATE`, `UNIQUE (attempt_id)` on `buzzes` |
+| 1 | Classic and Rebound have one winner. Ranked accepts one position per contestant | Room lock, constrained position and mode, unique position and contestant per attempt |
 | 2 | A buzz belongs to one room and one attempt | Composite foreign keys that include `room_id` |
 | 3 | Only eligible players can win | Checked under the room lock, which every status change also takes |
 | 4 | A repeated command has no second effect | Primary key of `processed_commands` |
