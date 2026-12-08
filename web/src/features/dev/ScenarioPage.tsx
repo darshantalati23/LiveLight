@@ -1,7 +1,4 @@
-/**
- * DEVELOPMENT ONLY. Registered solely when import.meta.env.DEV, so it is not in
- * a production build. Open it in its own tab to disturb the other tabs.
- */
+/** Demonstration only. Open it in its own tab to disturb the other tabs. */
 import { useState, useSyncExternalStore } from 'react'
 import { useTitle } from '../../app/Shell'
 import { Brand, Button, buttonClass, Check, Notice, ParticipantStatusLabel, Segmented } from '../../components/ui'
