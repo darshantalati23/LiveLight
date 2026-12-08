@@ -23,6 +23,30 @@ erDiagram
   contestants ||--o{ score_entries : earns
 ```
 
+[V3](../server/src/main/resources/db/migration/V3__event_management.sql) only adds. Existing rooms stay guest rooms with their 30 days, their keys keep working and nobody is signed out.
+
+```mermaid
+erDiagram
+  accounts ||--o{ account_sessions : "signs in"
+  accounts ||--o{ account_codes : "may reset with"
+  accounts ||--o{ templates : saves
+  accounts o|--o{ rooms : owns
+  account_sessions o|--o{ sessions : "opened"
+  rooms ||--o{ cohosts : "is helped by"
+  cohosts ||--o{ sessions : "enters with"
+  rooms ||--o{ sessions : "is entered by"
+  audit_log {
+    text actor
+    text action
+    text room_code
+  }
+  platform_settings {
+    boolean only_row
+  }
+```
+
+`audit_log` has no foreign keys, so it outlives the rooms and accounts it mentions.
+
 ## Constraints that carry the rules
 
 | Constraint | Why |
@@ -36,6 +60,11 @@ erDiagram
 | `rounds` unique stage and question, where not practice | A question is played once |
 | `participants` unique room and `name_key`, where not removed | No two players with one name; a removed player's name is free again |
 | `processed_commands` primary key (room, actor, command id) | A retry finds the first result |
+| `accounts.email` unique and lower case | One address, one account |
+| `sessions_holder_check` | A session is a host, one co-host or one player, never a mixture |
+| `cohosts.invite_hash` unique, cleared on use | An invitation works once |
+| `sessions.account_session_id` cascade | Signing out ends the rooms it opened |
+| `platform_settings.only_row` | There is exactly one row, which also serves as the lock for making the first administrator |
 | `room_events` primary key (room, seq) | History has no gaps overwritten or numbers shared |
 
 A contestant owns an individual participant or a team. It shares that entity's UUID. Buzzes preserve both the contestant and the person who pressed. Score entries reference the same ownership as the judged buzz and store the stage, optional round and host-session audit ID. Reversals retain the original owner's stage. Existing sessions receive random audit IDs, and historic actions keep their earlier attribution.
@@ -46,4 +75,4 @@ Foreign keys used when building a snapshot are indexed by `room_id`. `rooms (tim
 
 ## Retention
 
-Every change moves `expires_at` to 30 days ahead. An hourly job deletes expired rooms and everything in them, and command results older than a day.
+Every change moves `expires_at` to `retention_days` ahead: 30 for guest rooms and 180 for owned ones, unless the administrator changed it before the room was made or claimed. An hourly job deletes expired rooms with everything in them, expired sessions and codes, command results older than a day and audit entries older than a year.

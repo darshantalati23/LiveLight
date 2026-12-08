@@ -1,35 +1,5 @@
-import type { Browser, Page } from '@playwright/test'
 import { expect, test } from './backend'
-
-/** A separate browser context: its own cookies and storage, like another person's device. */
-async function device(browser: Browser, baseURL: string | undefined, width = 1366, height = 800): Promise<Page> {
-  const context = await browser.newContext({ baseURL, viewport: { width, height } })
-  return context.newPage()
-}
-
-async function createRoom(host: Page, name: string, advanced?: () => Promise<void>) {
-  await host.goto('/create')
-  if (advanced) await host.getByText('Advanced event').click()
-  await host.getByLabel('Event name').fill(name)
-  await advanced?.()
-  await host.getByRole('button', { name: 'Create and open lobby' }).click()
-  await expect(host).toHaveURL(/\/host\/\w{5}$/)
-  await expect(host.getByRole('button', { name: 'Start competition' })).toBeVisible()
-  return host.url().slice(-5)
-}
-
-async function join(player: Page, code: string, name: string, waiting = 'You’re in') {
-  await player.goto(`/join/${code}`)
-  await player.getByLabel('Your name').fill(name)
-  await player.getByRole('button', { name: 'Join event' }).click()
-  await expect(player).toHaveURL(`/play/${code}`)
-  await expect(says(player)).toHaveText(waiting)
-}
-
-const says = (player: Page) => player.locator('.phone__state h1')
-/** Matched from the start, because "Open buzzer" is also part of "Reopen buzzer". */
-const key = (host: Page, name: string) => host.locator('.desk__deck').getByRole('button', { name: new RegExp(`^${name}`) })
-const buzz = (player: Page) => player.getByRole('button', { name: 'Buzz', exact: true })
+import { buzz, createRoom, device, join, key, says } from './people'
 
 test.afterEach(async ({ browser }) => {
   await Promise.all(browser.contexts().map((context) => context.close()))

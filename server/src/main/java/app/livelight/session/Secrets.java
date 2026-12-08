@@ -28,7 +28,8 @@ public final class Secrets {
         return String.join("-", letters(4), letters(4), letters(4), letters(4));
     }
 
-    static String token() {
+    /** 256 random bits, for cookies and one-time links. */
+    public static String token() {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

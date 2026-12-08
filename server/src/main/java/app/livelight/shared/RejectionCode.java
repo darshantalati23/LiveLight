@@ -5,6 +5,17 @@ public enum RejectionCode {
     INVALID(400),
     NAME_INVALID(400),
     UNAUTHORIZED(401),
+    /** No account is signed in. UNAUTHORIZED is about rooms. */
+    SIGNED_OUT(401),
+    BAD_LOGIN(403),
+    /** A co-host without the permission. */
+    FORBIDDEN(403),
+    /** Administration needs the password again. */
+    CONFIRM_PASSWORD(403),
+    BAD_CODE(403),
+    BAD_INVITATION(403),
+    ACCOUNTS_CLOSED(403),
+    GUESTS_OFF(403),
     BAD_PASSCODE(403),
     BAD_RECOVERY_KEY(403),
     BAD_ORIGIN(403),
@@ -12,6 +23,7 @@ public enum RejectionCode {
     SPECTATORS_OFF(403),
     SUSPENDED(403),
     NOT_FOUND(404),
+    EMAIL_TAKEN(409),
     ROOM_FULL(409),
     REGISTRATION_CLOSED(409),
     NAME_TAKEN(409),
@@ -27,6 +39,7 @@ public enum RejectionCode {
     COMMAND_ID_CONFLICT(409),
     RATE_LIMITED(429),
     SERVER_ERROR(500),
+    MAINTENANCE(503),
     SERVICE_UNAVAILABLE(503);
 
     public final int httpStatus;

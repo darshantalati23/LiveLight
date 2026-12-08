@@ -41,7 +41,7 @@ export const ROLE_LABEL: Record<OrganizerRole, string> = {
   custom: 'Custom role',
 }
 
-const PROFILES: Record<Exclude<OrganizerRole, 'custom'>, Permission[]> = {
+export const PROFILES: Record<Exclude<OrganizerRole, 'custom'>, Permission[]> = {
   quizmaster: ['rounds', 'adjudicate', 'award', 'history', 'display'],
   scorekeeper: ['adjudicate', 'award', 'correct', 'history'],
   assistant: ['participants', 'teams', 'display'],

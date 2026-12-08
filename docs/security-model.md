@@ -6,17 +6,27 @@
 |---|---|---|---|
 | Session token | 256 random bits, in a cookie | SHA-256 | Host 30 days, player 7 days; revocable |
 | Recovery key | 16 random characters (about 74 bits) | bcrypt | Until replaced or the room expires |
-| Room passcode | Chosen by the host | bcrypt | The room's life |
+| Room passcode | Chosen by the host | bcrypt, at a low cost so that a hall can join quickly | The room's life |
+| Account password | Chosen by its owner | bcrypt | Until changed |
+| Account session | 256 random bits, in a cookie | SHA-256 | 14 days; administration 1 hour after entering the password again |
+| Co-host invitation, account invitation, reset code | 256 random bits, after the `#` of a link | SHA-256 | One use. 24 hours for co-hosts, 7 days for accounts |
+| Administrator setup code | Chosen at deployment, 20 characters or more | Environment only | Until the first administrator exists |
 
 A room code only finds a room. It never grants host rights.
 
 Cookies are `HttpOnly`, `SameSite=Strict`, limited to `/api`, and `Secure` unless `LIVELIGHT_SECURE_COOKIES=false` (needed for phones on plain-HTTP Wi-Fi). There is one cookie per room and role, so a browser can host one room and play in another.
 
+Browsers never send the part of a link after `#`, so invitation and reset codes stay out of server logs.
+
 The recovery key and passcode reach the host's page once, at creation, and are kept in memory only.
 
 ## Deciding who is asking
 
-The server looks up the cookie's token and gets the room, role and player. Nothing in a message is proof of identity. The session is checked again inside each command's transaction, so signing out a host takes effect at once. `CommandGateway` lists which commands each role may send.
+The server looks up the cookie's token and gets the room, role and player. Nothing in a message is proof of identity. The session is checked again inside each command's transaction, so signing out a host or removing a co-host takes effect at once, even for a command already on its way. `CommandGateway` lists which permission each command needs.
+
+Sign-in gives the same answer, after the same work, for a wrong password and an unknown email. In an owned room the account has the last word: opening it signs out any host who got in with a stolen recovery key.
+
+An administrator has no way into a room's desk. Looking up player names in a room is written to the audit history, as are suspensions, settings, account actions, crew changes and score corrections.
 
 ## Cross-site requests
 
@@ -26,7 +36,7 @@ State-changing requests and WebSocket handshakes must carry an `Origin` that mat
 
 Views are separate Java records; database rows are never serialised.
 
-| | Host | Player | Screen and spectator |
+| | Host, and co-hosts as permitted | Player | Screen and spectator |
 |---|---|---|---|
 | Other people | All, with status | Only who is answering | Approved players' names |
 | Scores, when hidden | Yes | Not sent, nor are points | Not sent, nor are points |
@@ -43,7 +53,43 @@ The command envelope allows 24 KiB for up to 500 contestant UUIDs in a bulk oper
 
 ## Abuse limits
 
-Per address: 30 wrong passcodes and 10 wrong recovery keys a minute for each room, 30 new rooms a minute. Per connection: 40 commands in 10 seconds. Counters are in memory.
+A hall full of phones often shares one address, so limits per address are generous and the strict ones count per room, account or session.
+
+| Action, per minute | Limit |
+|---|---|
+| New rooms | 30 per address, 300 in all |
+| Unknown room codes | 300 per address |
+| Joining | 600 per room |
+| Wrong passcodes | 100 per address and room, 300 per room |
+| Wrong recovery keys | 10 per address and room, 60 per room |
+| Sign-in | 10 per address and email, 100 per email, 60 per address |
+| Registering, resets | 20 per address |
+| Password again, when signed in | 10 per account |
+| Administrator setup | 20 per address |
+| Accepting invitations | 30 per address |
+| Opening live screens | 5,000 per address |
+| Reports and downloads | 30 each per organiser, three at a time in all |
+| Replay moments | 300 per organiser |
+
+Also 40 commands in 10 seconds per connection; 10 connections per session, 300 public ones per room, 5,000 in all with the last 1,000 kept for players; 64 KB per request and 24 KB per message. Counters are in memory and have a size limit; when it is reached, newcomers share one count per action. An IPv6 network (/64) counts as one address. nginx adds 100 API calls a second per address, with bursts of 3,000.
+
+## In the browser
+
+nginx sends a Content-Security-Policy that allows only LiveLight's own files, and forbids framing. Caddy adds HSTS when hosted. Downloads prefix cells that a spreadsheet would run as a formula.
+
+## Privacy and retention
+
+| Kept | For |
+|---|---|
+| Player names, teams, presses, judgements | As long as their room |
+| Guest rooms | 30 days after the last change |
+| Saved rooms | 180 days after the last change, or until the owner deletes them |
+| Email, name, password hash | Until the account is deleted. Deleting it deletes its rooms |
+| Audit history: names, room codes, actions | 1 year |
+| Addresses | In memory for a minute for limits. In nginx logs until they rotate at 50 MB |
+| Backups | 14 days on the machine, so deleted data can last that much longer |
+
+No tracking, advertising or email. The same facts are shown to visitors at `/privacy`.
 
 ## Known gaps
 
@@ -51,11 +97,15 @@ Per address: 30 wrong passcodes and 10 wrong recovery keys a minute for each roo
 - A removed player can come back from another browser.
 - If the reply to a join is lost, the name is taken and the player must use another; the host can remove the ghost.
 - Anyone with the code can see the public view while spectators are on, even if the room has a passcode.
-- Joining, previews, snapshots and open sockets have no limit per address, because a hall full of phones often shares one. Someone determined can fill a room or slow the server down. Put a rate-limiting proxy in front before opening this to the internet.
-- Because a hall shares one address, one person there can use up the recovery attempts for a minute at a time.
+- The limits stop accidents and simple abuse, not a distributed attack.
+- People who share an address, or who know an organiser's email, can use up some tries for a minute at a time. Anyone already signed in is unaffected.
+- Emails are not verified and there is no second factor. Whoever runs the site hands out invitations and resets, and must be sure who is asking.
+- Registration says when an email is already in use. With invitations on, only an invited person can see that.
+- Strangers can fill a room's 300 public places. A big screen opened in an organiser's own browser always gets in.
+- A co-host invitation works for whoever opens it first. Check the name in the crew list.
+- Backups are not encrypted.
 - A short passcode can be guessed from many addresses. It keeps out passers-by, not attackers.
 - While scores are hidden, everyone still sees whether each answer was right, as the room does. Someone keeping count can estimate the scores.
 - Names that only look alike, such as Cyrillic and Latin letters, count as different.
 - `LIVELIGHT_BEHIND_PROXY=true` is unsafe if the server's own port can be reached directly.
-- No platform administrator exists. The admin screens are demonstration-only.
 - No external security review has been done.

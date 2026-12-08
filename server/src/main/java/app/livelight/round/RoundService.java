@@ -192,6 +192,9 @@ public class RoundService {
         if (current.status() == Status.CAPTURING)
             throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "Wait for the capture window to close");
         if (current.buzz() == null) throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "Nobody has buzzed");
+        if (current.status() == Status.RESOLVED && current.buzz().result() != null)
+            throw new Rejection(RejectionCode.ALREADY_DONE, rounds.judgedBy(current.buzz().id(), change.hostAuditId())
+                    ? "You have already scored this answer" : "Another organizer has already scored this answer");
         if (current.status() == Status.RESOLVED || ((current.ranked() || buzzId != null) && !current.buzz().id().equals(buzzId)))
             throw new Rejection(RejectionCode.ALREADY_DONE, "That answer opportunity is no longer active");
 

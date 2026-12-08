@@ -51,7 +51,7 @@ class SecurityConfig {
         return new BCryptPasswordEncoder();
     }
 
-    /** No user accounts. Defining this stops Spring Boot from inventing one. */
+    /** Accounts are in AccountService. Defining this stops Spring Boot from inventing a user of its own. */
     @Bean
     UserDetailsService noUsers() {
         return new InMemoryUserDetailsManager();
@@ -65,6 +65,7 @@ class SecurityConfig {
     static class OriginFilter extends OncePerRequestFilter {
 
         private static final Set<String> SAFE = Set.of("GET", "HEAD", "OPTIONS");
+        private static final int MAX_BODY = 64 * 1024;
         private final Settings settings;
 
         OriginFilter(Settings settings) {
@@ -74,14 +75,23 @@ class SecurityConfig {
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
                 throws ServletException, IOException {
+            // Tomcat does not limit JSON bodies. Browsers always say how long theirs is.
+            if (request.getContentLengthLong() > MAX_BODY || request.getHeader("Transfer-Encoding") != null) {
+                refuse(response, 413, "INVALID");
+                return;
+            }
             boolean safe = SAFE.contains(request.getMethod()) && request.getHeader("Upgrade") == null;
             if (safe || allowed(request.getHeader("Origin"), request.getHeader("Host"))) {
                 chain.doFilter(request, response);
                 return;
             }
-            response.setStatus(403);
+            refuse(response, 403, "BAD_ORIGIN");
+        }
+
+        private static void refuse(HttpServletResponse response, int status, String code) throws IOException {
+            response.setStatus(status);
             response.setContentType("application/json");
-            response.getWriter().write("{\"code\":\"BAD_ORIGIN\",\"detail\":null}");
+            response.getWriter().write("{\"code\":\"" + code + "\",\"detail\":null}");
         }
 
         private boolean allowed(String origin, String host) {

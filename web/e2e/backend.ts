@@ -4,6 +4,8 @@ import { createWriteStream, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test as base, expect } from '@playwright/test'
 
+export const SETUP_CODE = 'setup-code-for-browser-tests'
+
 /** The real server, as a process the test can kill. */
 export class Backend {
   private process?: ChildProcess
@@ -12,7 +14,7 @@ export class Backend {
     const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', 'java') : 'java'
     const jar = process.env.LIVELIGHT_TEST_JAR ?? '../server/target/livelight-server.jar'
     const started = spawn(java, ['-jar', jar], {
-      env: { ...process.env, PORT: '18080', LIVELIGHT_SECURE_COOKIES: 'false' },
+      env: { ...process.env, PORT: '18080', LIVELIGHT_SECURE_COOKIES: 'false', LIVELIGHT_REGISTRATION: 'open', LIVELIGHT_ADMIN_SETUP_CODE: SETUP_CODE },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     this.process = started

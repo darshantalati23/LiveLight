@@ -25,6 +25,11 @@ services:
       LIVELIGHT_DB_PASSWORD: ${DB_PASSWORD:-local-only}
       LIVELIGHT_SECURE_COOKIES: ${LIVELIGHT_SECURE_COOKIES:-false}
       LIVELIGHT_ALLOWED_ORIGINS: ${LIVELIGHT_ALLOWED_ORIGINS:-}
+      # Open on your own machine. Hosted staging starts with invitations only.
+      LIVELIGHT_REGISTRATION: ${LIVELIGHT_REGISTRATION:-open}
+      LIVELIGHT_GUEST_ROOMS: ${LIVELIGHT_GUEST_ROOMS:-true}
+      LIVELIGHT_ADMIN_SETUP_CODE: ${LIVELIGHT_ADMIN_SETUP_CODE:-}
+      LIVELIGHT_VERSION: ${LIVELIGHT_VERSION:-local}
       # Only nginx can reach this container, so its X-Real-IP can be trusted.
       LIVELIGHT_BEHIND_PROXY: "true"
     depends_on:

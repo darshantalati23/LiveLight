@@ -34,6 +34,8 @@ export interface HostedRoom {
   status: 'lobby' | 'live' | 'finished'
   createdAt: number
   players: number
+  /** Already saved to someone's account. */
+  owned: boolean
 }
 
 export interface JoinInput {
@@ -45,7 +47,7 @@ export interface JoinInput {
 export type Failure = { ok: false; code: RejectionCode; detail?: string }
 export type Outcome<T = object> = ({ ok: true } & T) | Failure
 
-export type LiveRole = 'host' | 'participant' | 'display' | 'spectator'
+export type LiveRole = 'host' | 'cohost' | 'participant' | 'display' | 'spectator'
 
 /** "recovering" means connected, but the latest state has not arrived yet. */
 export type Link = 'online' | 'offline' | 'recovering'

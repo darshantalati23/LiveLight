@@ -5,7 +5,7 @@
 | Role | Entry | Job | Navigation | Surface |
 |---|---|---|---|---|
 | Participant | code, QR or link | Buzz at the right moment | None. One screen and a sheet | Dark, mobile-first |
-| Host | create, or recovery key | Run the competition | Desk with a side panel; never leaves the page | Light, desktop-first |
+| Host | create, account, or recovery key | Run the competition | Desk with a side panel; never leaves the page | Light, desktop-first |
 | Co-host | invitation link | Do the delegated part | The host desk with unpermitted controls removed | Same as host |
 | Projector | `/display/:code` | Show the room | None | Dark, 16:9 |
 | Spectator | `/watch/:code` | Follow along | None | Light, mobile |
@@ -22,14 +22,16 @@ A **host** controls one competition. An **administrator** operates the service a
 ├─ /create                quick play | advanced
 │   └─ /host/:code        lobby → desk → results
 │        └─ side panel    Scores · People/Teams · Stages · Screen · Crew
-├─ /cohost/:code/:token   accept → desk (filtered)
+├─ /cohost/:code#invite   accept → desk (filtered)
 ├─ /display/:code         scenes, driven by the host
 ├─ /watch/:code           read-only
 ├─ /workspace             events · templates
 │   ├─ /reports/:code
 │   └─ /replay/:code
 ├─ /recover               guest host
-└─ /admin                 overview · rooms · abuse · settings · audit · health
+├─ /account               sign in · register · password · delete
+├─ /privacy               what is kept, and for how long
+└─ /admin                 overview · rooms · accounts · settings · limits · audit
 ```
 
 ## The competition state model

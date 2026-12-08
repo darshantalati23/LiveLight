@@ -62,7 +62,8 @@ public class ParticipantService {
             jdbc.sql("INSERT INTO contestants (id, room_id, participant_id) VALUES (?, ?, ?)")
                     .param(id).param(room.id()).param(id).update();
         }
-        events.append(change, Kind.PEOPLE, name.text() + (status == Status.PENDING ? " asked to join" : " joined"));
+        events.append(change, Kind.PEOPLE, name.text() + (status == Status.PENDING ? " asked to join" : " joined"), id,
+                status.name().toLowerCase());
         return id;
     }
 
@@ -76,10 +77,12 @@ public class ParticipantService {
     public void setStatus(Change change, List<UUID> ids, Status status) {
         List<Participant> everyone = all(change.room().id());
         List<String> names = new ArrayList<>();
+        List<UUID> changed = new ArrayList<>();
         for (Participant p : everyone) {
             if (!ids.contains(p.id()) || p.status() == status || p.status() == Status.REMOVED) continue;
             jdbc.sql("UPDATE participants SET status = ?, ready = false WHERE id = ?").param(status.name()).param(p.id()).update();
             names.add(p.name());
+            changed.add(p.id());
         }
         if (names.isEmpty()) throw new Rejection(RejectionCode.ALREADY_DONE);
         String verb = switch (status) {
@@ -87,7 +90,8 @@ public class ParticipantService {
             case SUSPENDED -> "suspended";
             default -> "removed";
         };
-        events.append(change, Kind.PEOPLE, (names.size() > 3 ? names.size() + " people" : String.join(", ", names)) + " " + verb);
+        events.append(change, Kind.PEOPLE, (names.size() > 3 ? names.size() + " people" : String.join(", ", names)) + " " + verb,
+                null, status.name().toLowerCase(), changed);
     }
 
     public void rename(Change change, UUID id, DisplayName name) {

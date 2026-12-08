@@ -242,6 +242,14 @@ export function CopyButton({ text, label, size = 'sm' }: { text: string; label: 
   )
 }
 
+/** A link that is shown once. The clipboard needs HTTPS, so the text can also be selected by hand. */
+export const OneTimeLink = ({ url, label }: { url: string; label: string }) => (
+  <span className="row">
+    <input className="input input--sm grow" readOnly aria-label="Link" value={url} onFocus={(e) => e.target.select()} />
+    <CopyButton text={url} label={label} />
+  </span>
+)
+
 export const joinUrl = (code: string) => `${location.origin}/join/${code}`
 
 export function Qr({ code, size }: { code: string; size?: number | string }) {

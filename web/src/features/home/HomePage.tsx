@@ -57,6 +57,7 @@ export function HomePage() {
         </ol>
       </section>
 
+      {!isDemo && <footer className="home__foot small muted"><p><Link to="/privacy">What LiveLight keeps about you</Link></p></footer>}
       {isDemo && <footer className="home__foot small muted">
         <p>
           Demonstration: events live in this browser only. Demo room <Link to="/join/QUEST"><span className="code">QUEST</span></Link>, or{' '}

@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
-import { Button, Check, Field, Notice, Segmented } from '../../components/ui'
+import { Link, useNavigate, useSearchParams } from 'react-router'
+import { useToast } from '../../components/Toasts'
+import { Button, buttonClass, Check, Field, Notice, Segmented } from '../../components/ui'
 import { DEFAULT_CONFIG, DEFAULT_SCORING, makeStage } from '../../domain/engine'
 import { describeRejection } from '../../domain/messages'
 import { MODE_LABEL, signed } from '../../domain/selectors'
 import type { BuzzMode, EventConfig, LeaderboardVisibility, ScoringRules, TeamPolicy } from '../../domain/types'
 import { Shell, useTitle } from '../../app/Shell'
-import type { Failure } from '../../services/competitionService'
+import { normaliseCode } from '../../domain/roomCode'
+import type { CreateEventInput, Failure } from '../../services/competitionService'
+import { request, toSetup, useAccount, useLoad } from '../../services/live/api'
+import type { RoomSetup, Template } from '../../services/live/api'
 import { service } from '../../services/hooks'
 import { isDemo } from '../../services/mode'
 import './create.css'
@@ -17,9 +21,16 @@ interface StageDraft {
   mode: BuzzMode
   questions: number
   advance: number
+  /** Kept from a copied event. A stage added here uses the event's own. */
+  scoring?: ScoringRules
+  teamPolicy?: TeamPolicy
+  captureWindowMs?: number
 }
 
 interface Draft {
+  /** Only when copying: the first stage's name and qualifiers. */
+  firstName?: string
+  firstAdvance?: number
   advanced: boolean
   config: EventConfig
   scoring: ScoringRules
@@ -41,6 +52,27 @@ const BLANK: Draft = {
 
 // Each build keeps its own draft.
 const DRAFT_KEY = isDemo ? 'livelight:draft' : 'livelight:live-draft'
+
+/** Fills the form from a saved event or template. */
+function fromSetup(s: RoomSetup): Draft {
+  const [first, ...rest] = s.stages
+  return {
+    advanced: true,
+    firstName: first.name,
+    firstAdvance: first.qualifyCount,
+    config: {
+      ...DEFAULT_CONFIG, name: s.name, participation: s.participation, capacity: s.capacity, lateJoin: s.lateJoin, requireApproval: s.requireApproval,
+      selfSelectTeams: s.selfSelectTeams, leaderboard: s.leaderboard, spectators: s.spectators, questionSeconds: s.questionSeconds,
+      answerSeconds: s.answerSeconds, teamPolicy: first.teamPolicy, captureWindowMs: first.captureMs,
+    },
+    scoring: first.scoring,
+    mode: first.mode,
+    questions: first.questions,
+    stages: rest.map((t) => ({ name: t.name, mode: t.mode, questions: t.questions, advance: t.qualifyCount, scoring: t.scoring, teamPolicy: t.teamPolicy, captureWindowMs: t.captureMs })),
+    // The form separates names with commas.
+    teams: s.teamNames.map((t) => t.replaceAll(',', ' ')).join(', ') || BLANK.teams,
+  }
+}
 
 function initialDraft(from: string | null): Draft {
   const room = from ? service.template?.(from) : null
@@ -82,12 +114,36 @@ function Group({ title, summary, children }: { title: string; summary: string; c
 
 export function CreatePage() {
   const [params] = useSearchParams()
+  const from = params.get('from')
+  const templateId = params.get('template')
+  const setup = useLoad<RoomSetup>(!isDemo && from ? `/rooms/${normaliseCode(from)}/setup` : null)
+  const templates = useLoad<Template[]>(!isDemo && templateId ? '/account/templates' : null)
+  const template = templates.data?.find((t) => t.id === templateId)
+  const config = from ? setup.data : template?.config
+  if (isDemo || (!from && !templateId)) return <CreateForm key="blank" initial={() => initialDraft(from)} />
+  if (config) return <CreateForm key={from ?? templateId} initial={() => fromSetup(config)} template={template} />
+  return (
+    <Shell narrow>
+      {setup.failure || templates.failure || templates.data ? (
+        <Notice tone="stop" role="alert" title="That setup can’t be copied" actions={<Link className={buttonClass({ size: 'sm' })} to="/workspace">Your events</Link>}>
+          It may have been deleted, or you may need to sign in.
+        </Notice>
+      ) : (
+        <p role="status">Loading…</p>
+      )}
+    </Shell>
+  )
+}
+
+function CreateForm({ initial, template }: { initial: () => Draft; template?: Template }) {
   const navigate = useNavigate()
-  const [draft, setDraft] = useState(() => initialDraft(params.get('from')))
+  const account = useAccount()
+  const toast = useToast()
+  const [draft, setDraft] = useState(initial)
   const [nameError, setNameError] = useState('')
   const [failure, setFailure] = useState<Failure | null>(null)
   const [sending, setSending] = useState(false)
-  const [advance, setAdvance] = useState(0)
+  const [advance, setAdvance] = useState(draft.firstAdvance ?? 0)
   const nameRef = useRef<HTMLInputElement>(null)
   useTitle('Create a competition')
 
@@ -106,22 +162,41 @@ export function CreatePage() {
     ? draft
     : { ...BLANK, config: { ...DEFAULT_CONFIG, name: config.name, participation: config.participation }, scoring: { ...DEFAULT_SCORING, incorrect: scoring.incorrect } }
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
+  const named = () => {
     if (!config.name.trim()) {
       setNameError('Enter a name for the event, so players know they’re in the right room.')
       nameRef.current?.focus()
-      return
+      return false
     }
-    setSending(true)
-    setFailure(null)
-    const stageDrafts: StageDraft[] = [{ name: effective.stages.length ? 'Round 1' : 'Main round', mode: effective.mode, questions: effective.questions, advance: advanced ? advance : 0 }, ...effective.stages]
-    const result = await service.createEvent({
+    return true
+  }
+
+  const input = (): CreateEventInput => {
+    const stageDrafts: StageDraft[] = [{ name: (advanced && draft.firstName) || (effective.stages.length ? 'Round 1' : 'Main round'), mode: effective.mode, questions: effective.questions, advance: advanced ? advance : 0 }, ...effective.stages]
+    return {
       config: { ...effective.config, lateJoin: (isDemo || !team) && effective.config.lateJoin, name: config.name.trim(), capacity: Math.max(2, effective.config.capacity || DEFAULT_CONFIG.capacity) },
-      stages: stageDrafts.map((s, i) => makeStage(`st${i + 1}`, s.name.trim() || `Stage ${i + 1}`, { ...s, questions: Math.max(1, s.questions || 10), scoring: effective.scoring })),
+      stages: stageDrafts.map((s, i) => makeStage(`st${i + 1}`, s.name.trim() || `Stage ${i + 1}`, { ...s, questions: Math.max(1, s.questions || 10), scoring: s.scoring ?? effective.scoring })),
       teamNames: teamNames.length >= 2 ? teamNames : BLANK.teams.split(', '),
       hostName: 'Host',
-    })
+    }
+  }
+
+  /** A template never keeps the passcode. */
+  const saveTemplate = async (id?: string) => {
+    if (!named()) return
+    setSending(true)
+    const result = await request(id ? 'PUT' : 'POST', `/account/templates${id ? `/${id}` : ''}`, { name: config.name.trim(), config: { ...toSetup(input()), passcode: '' } })
+    setSending(false)
+    if (result.ok) toast({ tone: 'go', title: id ? 'Template updated' : 'Template saved', text: 'You’ll find it under Your events.' })
+    else toast({ tone: 'stop', title: result.detail ?? describeRejection(result.code) })
+  }
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!named()) return
+    setSending(true)
+    setFailure(null)
+    const result = await service.createEvent(input())
     setSending(false)
     if (!result.ok) return setFailure(result)
     sessionStorage.removeItem(DRAFT_KEY)
@@ -223,7 +298,7 @@ export function CreatePage() {
                   )}
                 </Field>
                 <Field label="Planned questions">{(p) => <NumberInput {...p} value={draft.questions} min={1} max={100} onChange={(questions) => set({ questions })} />}</Field>
-                <Field label="Participant capacity">{(p) => <NumberInput {...p} value={config.capacity} min={2} max={service.maxCapacity()} onChange={(capacity) => setConfig({ capacity })} />}</Field>
+                <Field label="Participant capacity">{(p) => <NumberInput {...p} value={config.capacity} min={2} max={account?.maxCapacity ?? service.maxCapacity()} onChange={(capacity) => setConfig({ capacity })} />}</Field>
                 {draft.mode === 'ranked' && (
                   <Field label="Capture window (seconds)" hint="How long after the first press others are still recorded.">
                     {(p) => <NumberInput {...p} value={config.captureWindowMs / 1000} min={0.1} max={isDemo ? 15 : 5} step={0.05} onChange={(n) => setConfig({ captureWindowMs: Math.round(n * 1000) })} />}
@@ -318,7 +393,19 @@ export function CreatePage() {
           <Button type="submit" variant="go" size="lg" block disabled={sending}>
             {sending ? 'Creating…' : 'Create and open lobby'}
           </Button>
-          <p className="small muted">No account needed. You’ll get a recovery key for this room.</p>
+          {account?.me ? (
+            <>
+              <div className="row row--wrap">
+                {template && <Button size="sm" disabled={sending} onClick={() => void saveTemplate(template.id)}>Update template</Button>}
+                <Button size="sm" disabled={sending} onClick={() => void saveTemplate()}>Save as {template ? 'new ' : ''}template</Button>
+              </div>
+              <p className="small muted">Saved to your account, so you can open it from any device.</p>
+            </>
+          ) : account && !account.guestRooms ? (
+            <p className="small"><Link to="/account" state={{ from: '/create' }}>Sign in</Link> first: creating events without an account is off here.</p>
+          ) : (
+            <p className="small muted">No account needed. You’ll get a recovery key for this room.</p>
+          )}
         </aside>
       </form>
     </Shell>

@@ -20,6 +20,10 @@ Ranked assigns positions in the order transactions take the room lock and accept
 
 Stage settings become fixed at activation. The host can complete only a stage with no unfinished question or running timer. The next stage starts with an explicit, validated list of qualifiers, and its question counter begins at one. Overall scores accumulate across stages. Stage standings add entries for that stage, including compensating reversals of its original entries.
 
+## Organisers
+
+A room has one host role, up to 20 co-hosts and at most one owning account. Ownership is set once and never transferred. All of them send the same commands under the same room lock, so every rule below holds however many people are at desks. History records who did what by name.
+
 ## Two lifecycles
 
 The room and the buzzer are separate state machines.
@@ -33,7 +37,7 @@ stateDiagram-v2
   FINISHED --> [*]
 ```
 
-`paused` and `suspended` are flags on the room, not states. `suspended` has no screen yet; an operator can set it in the database.
+`paused` and `suspended` are flags on the room, not states. An administrator sets `suspended`. It refuses every command and freezes running timers, which continue from the same point when the room is restored.
 
 ```mermaid
 stateDiagram-v2
@@ -76,9 +80,12 @@ That second one is an **attempt**: one opening of the buzzer. A **round** is one
 | 6 | Practice never scores | `RoundService.judge` writes no entry |
 | 7 | Corrections are added, never rewritten | No code updates or deletes a score entry; unique `reverses_id` |
 | 8 | A late buzz cannot hit a later attempt | Buzz names the attempt UUID |
-| 9 | Players cannot act as the host or each other | Actor comes from the session; commands are listed per role |
+| 9 | Nobody can act as someone else, or beyond their permissions | Actor comes from the session; each command has one permission, read inside its transaction |
 | 10 | Ended or suspended rooms refuse play | First check in `CommandGateway`. Score fixes and screen changes stay allowed after the finish |
 | 11 | The database is the truth | Clients only ever render server snapshots |
+| 12 | An invitation, reset or setup code works once | Cleared or checked under a lock in the transaction that uses it |
+| 13 | A report equals the ledger | Built from `score_entries` in one snapshot; nothing is stored twice |
+| 14 | Reuse copies setup only | `RoomSetup` has no field for people, scores or the passcode |
 
 ## Differences from the TypeScript engine
 

@@ -8,6 +8,9 @@ spring:
     hikari:
       maximum-pool-size: 10
       connection-timeout: 5000
+      data-source-properties:
+        # A query that hangs must not keep its connection for ever.
+        socketTimeout: 30
   threads:
     virtual:
       enabled: true
@@ -31,3 +34,9 @@ livelight:
   allowed-origins: ${LIVELIGHT_ALLOWED_ORIGINS:}
   # True when a reverse proxy that sets X-Real-IP is the only way in.
   behind-proxy: ${LIVELIGHT_BEHIND_PROXY:false}
+  # Until an administrator changes them in the console. Registration: open, invite or closed.
+  registration: ${LIVELIGHT_REGISTRATION:invite}
+  guest-rooms: ${LIVELIGHT_GUEST_ROOMS:true}
+  # At least 20 random characters. Creates the first administrator, then does nothing.
+  admin-setup-code: ${LIVELIGHT_ADMIN_SETUP_CODE:}
+  version: ${LIVELIGHT_VERSION:development}

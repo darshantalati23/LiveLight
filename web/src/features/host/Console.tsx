@@ -4,6 +4,7 @@ import { activeParticipants, activeStage, connectedCount, isTeamEvent, MODE_LABE
 import type { Room } from '../../domain/types'
 import { isDemo } from '../../services/mode'
 import { useHost } from './context'
+import { CrewPanel } from './CrewPanel'
 import { Desk, isTyping } from './Desk'
 import { JoinDialog } from './JoinInfo'
 import { OrganizersPanel, QualifyDialog, ROLE_LABEL, ScoresPanel, ScreenPanel, StagesPanel } from './panels'
@@ -78,12 +79,11 @@ const SHORTCUTS = [
 ]
 
 export function Console() {
-  const { room, send, can, isHost, actor } = useHost()
+  const { room, send, can, isHost, organizer } = useHost()
   const [tab, setTab] = useState<Tab>('scores')
   const [dialog, setDialog] = useState<'qr' | 'finish' | 'keys' | 'stage' | null>(null)
   const stage = activeStage(room)
   const pending = pendingParticipants(room).length
-  const organizer = room.organizers.find((o) => o.id === actor.id)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -98,7 +98,7 @@ export function Console() {
     { value: 'people', label: pending ? `People (${pending})` : 'People' },
     ...(room.stages.length > 1 || can('settings') ? [{ value: 'stages' as const, label: 'Stages' }] : []),
     ...(can('display') ? [{ value: 'screen' as const, label: 'Screen' }] : []),
-    ...(isDemo && isHost ? [{ value: 'crew' as const, label: 'Crew' }] : []),
+    ...(isHost ? [{ value: 'crew' as const, label: 'Crew' }] : []),
   ]
 
   return (
@@ -151,7 +151,7 @@ export function Console() {
           )}
           {tab === 'stages' && <StagesPanel onStageEnd={() => setDialog('stage')} />}
           {tab === 'screen' && <ScreenPanel />}
-          {tab === 'crew' && <OrganizersPanel />}
+          {tab === 'crew' && (isDemo ? <OrganizersPanel /> : <CrewPanel />)}
         </div>
       </aside>
 

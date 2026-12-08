@@ -6,7 +6,6 @@ import static app.livelight.shared.Sql.time;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.Locale;
 import java.util.List;
 import java.util.Optional;
@@ -22,9 +21,6 @@ import app.livelight.shared.RejectionCode;
 
 @Repository
 public class RoomStore {
-
-    /** Rooms are kept this long after their last change. */
-    public static final Duration RETENTION = Duration.ofDays(30);
 
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -100,6 +96,6 @@ public class RoomStore {
                 rs.getInt("question_seconds"), rs.getInt("answer_seconds"), rs.getString("recovery_key_hash"),
                 rs.getString("scene"), rs.getString("announcement"), rs.getBoolean("hide_scores"), timer,
                 instant(rs, "created_at"), instant(rs, "started_at"), instant(rs, "finished_at"),
-                rs.getString("participation"), rs.getBoolean("self_select_teams"));
+                rs.getString("participation"), rs.getBoolean("self_select_teams"), rs.getObject("owner_id", UUID.class));
     }
 }
