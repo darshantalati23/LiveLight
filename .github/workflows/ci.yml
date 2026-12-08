@@ -20,6 +20,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run build:demo
+      # Only what ships to a browser. Build tools are not reachable by visitors.
+      - run: npm audit --omit=dev --audit-level=high
 
   server:
     runs-on: ubuntu-latest
@@ -32,6 +34,8 @@ jobs:
         with: { distribution: temurin, java-version: 21, cache: maven }
       # Testcontainers starts a real PostgreSQL 18.
       - run: ./mvnw -B verify
+      # Known vulnerabilities in the libraries packed into the jar that ships.
+      - run: docker run --rm -v "$PWD/target/livelight-server.jar:/jar/livelight-server.jar:ro" ghcr.io/google/osv-scanner:v2.7.1 scan source --x-plugins=java/archive /jar
 
   e2e:
     runs-on: ubuntu-latest
@@ -72,5 +76,32 @@ jobs:
           docker compose down
           docker compose up --wait --wait-timeout 300
           curl -fsS "http://localhost:8000/api/v1/rooms/$code" | jq -e '.name == "Smoke test"'
+          # A live connection must survive nginx. curl then waits, so it is cut off.
+          curl -sS -i --http1.1 --max-time 3 "http://localhost:8000/api/v1/rooms/$code/live?role=display" -H 'Origin: http://localhost:8000' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==' | grep -a '101'
+      - if: failure()
+        run: docker compose logs
+
+  # The hosted setup, rehearsed here with a certificate only this machine trusts.
+  hosted:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck deploy/*.sh
+      - name: A missing secret must stop the start
+        run: "! docker compose -f compose.yaml -f deploy/compose.yaml config -q"
+      - name: Start it
+        run: |
+          sed -e 's/^LIVELIGHT_DOMAIN=.*/LIVELIGHT_DOMAIN=localhost/' -e "s/^DB_PASSWORD=.*/DB_PASSWORD=$(openssl rand -hex 24)/" deploy/env.example > .env
+          sh deploy/update.sh
+      - run: CURL_OPTIONS=-k sh deploy/check.sh https://localhost
+      - name: Back up, change, restore
+        run: |
+          sql() { docker compose exec -T db psql -U livelight -Atc "$1"; }
+          sql "insert into audit_log (at, actor, action) values (now(), 'ci', 'before-backup')"
+          file=$(sh deploy/backup.sh)
+          sql "delete from audit_log"
+          sh deploy/restore.sh "$file"
+          test "$(sql "select count(*) from audit_log where action = 'before-backup'")" = 1
+          CURL_OPTIONS=-k sh deploy/check.sh https://localhost
       - if: failure()
         run: docker compose logs

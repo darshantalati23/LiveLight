@@ -12,3 +12,4 @@ target/
 test-results/
 playwright-report/
 dist-demo/
+backups/

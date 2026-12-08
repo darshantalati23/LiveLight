@@ -1,0 +1,60 @@
+# Hosted staging. Adds HTTPS and removes every local-only default.
+# deploy/env.example, copied to .env, makes plain `docker compose` read this too.
+name: livelight-staging
+
+x-hosted: &hosted
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  caddy:
+    <<: *hosted
+    image: caddy:2-alpine
+    environment:
+      LIVELIGHT_DOMAIN: ${LIVELIGHT_DOMAIN:?set it in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    <<: *hosted
+    # Reached through Caddy only.
+    ports: !reset []
+    volumes:
+      - ./deploy/real-ip.conf:/etc/nginx/conf.d/real-ip.conf:ro
+
+  server:
+    <<: *hosted
+    environment:
+      LIVELIGHT_DB_PASSWORD: ${DB_PASSWORD:?set it in .env}
+      LIVELIGHT_SECURE_COOKIES: "true"
+      LIVELIGHT_ALLOWED_ORIGINS: ""
+      LIVELIGHT_REGISTRATION: ${LIVELIGHT_REGISTRATION:-invite}
+      LIVELIGHT_GUEST_ROOMS: ${LIVELIGHT_GUEST_ROOMS:-false}
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError
+    mem_limit: 2g
+    networks: [default, data]
+
+  db:
+    <<: *hosted
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set it in .env}
+    ports: !reset []
+    networks: [data]
+
+networks:
+  # No way in or out except through the server.
+  data:
+    internal: true
+
+volumes:
+  certificates:
