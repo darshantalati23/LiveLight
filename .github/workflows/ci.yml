@@ -32,12 +32,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21, cache: maven }
+      # The wrapper downloads Maven itself and gives up at the first refusal.
+      - run: for wait in 10 30 60; do ./mvnw --version && exit 0; sleep $wait; done; ./mvnw --version
       # Testcontainers starts a real PostgreSQL 18.
       - run: ./mvnw -B verify
       # Known vulnerabilities in the libraries packed into the jar that ships.
       - run: docker run --rm -v "$PWD/target/livelight-server.jar:/jar/livelight-server.jar:ro" ghcr.io/google/osv-scanner:v2.7.1 scan source --x-plugins=java/archive /jar
+      - uses: actions/upload-artifact@v4
+        with: { name: server-jar, path: server/target/livelight-server.jar, retention-days: 1, overwrite: true }
 
+  # Plays the jar that the server job built and tested.
   e2e:
+    needs: server
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -60,11 +66,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 21, cache: maven }
+        with: { distribution: temurin, java-version: 21 }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
-      - run: ./mvnw -B -q package -DskipTests
-        working-directory: server
+      - uses: actions/download-artifact@v4
+        with: { name: server-jar, path: server/target }
       - run: npm ci && npx playwright install --with-deps ${{ matrix.browser }} && npm run e2e -- ${{ matrix.tests }}
         working-directory: web
       - uses: actions/upload-artifact@v4

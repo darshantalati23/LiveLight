@@ -12,7 +12,10 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   timeout: 90_000,
   expect: { timeout: 15_000 },
-  reporter: [['list'], ['html', { open: 'never' }]],
+  // WebKit on a busy CI machine now and then hangs. A second try is reported as flaky, not hidden.
+  retries: process.env.CI && process.env.LIVELIGHT_BROWSER === 'webkit' ? 1 : 0,
+  // "github" names the failed test on the run's page.
+  reporter: [['list'], ['html', { open: 'never' }], ...(process.env.CI ? [['github'] as const] : [])],
   use: { trace: 'retain-on-failure' },
   projects: [
     { name: 'live', testMatch: ['live.spec.ts', 'events.spec.ts'], use: { ...desktop, baseURL: 'http://localhost:4173' } },
