@@ -10,7 +10,8 @@ export class Backend {
 
   async start() {
     const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', 'java') : 'java'
-    const started = spawn(java, ['-jar', '../server/target/livelight-server.jar'], {
+    const jar = process.env.LIVELIGHT_TEST_JAR ?? '../server/target/livelight-server.jar'
+    const started = spawn(java, ['-jar', jar], {
       env: { ...process.env, PORT: '18080', LIVELIGHT_SECURE_COOKIES: 'false' },
       stdio: ['ignore', 'pipe', 'pipe'],
     })

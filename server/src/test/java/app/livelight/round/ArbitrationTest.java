@@ -104,6 +104,31 @@ class ArbitrationTest extends ServerTest {
     }
 
     @Test
+    void fiftyTeamMembersCanOnlyWinOnceInClassicAndQueueOncePerTeamInRanked() throws Exception {
+        for (String mode : List.of("classic", "ranked")) {
+            Game game = new Game(Map.of("participation", "team", "selfSelectTeams", true,
+                    "teamNames", List.of("Alpha", "Beta", "Gamma", "Delta", "Epsilon"),
+                    "stages", List.of(Map.of("name", "Race", "mode", mode, "teamPolicy", "any", "questions", 5,
+                            "captureMs", 5000, "qualifyCount", 0, "scoring", Map.of("correct", 10, "incorrect", -5, "partial", 5)))));
+            var teams = game.host.first().path("teams");
+            List<Live> players = new ArrayList<>();
+            for (int i = 0; i < PLAYERS; i++) {
+                Live player = game.playing("Team player " + i);
+                ok(player.send("team.select", null, Map.of("teamId", teams.get(i % teams.size()).path("id").stringValue())));
+                players.add(player);
+            }
+            game.start();
+            String attempt = game.arm();
+            var results = allAtOnce(PLAYERS, i -> buzz(players.get(i), attempt));
+            int expected = mode.equals("ranked") ? teams.size() : 1;
+            assertThat(results).filteredOn(Ack::accepted).hasSize(expected);
+            assertThat(game.count("buzzes")).isEqualTo(expected);
+            assertThat(jdbc.sql("SELECT count(DISTINCT contestant_id) FROM buzzes WHERE attempt_id = ?::uuid")
+                    .param(attempt).query(Long.class).single()).isEqualTo(expected);
+        }
+    }
+
+    @Test
     void aBusyRoomDoesNotHoldUpAnother() {
         Game busy = new Game(), other = new Game();
         Live asha = other.playing("Asha");
