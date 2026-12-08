@@ -3,16 +3,16 @@
  * suspend. There are deliberately no scoring or round controls, and every number is
  * one the server has measured. Data loads when a page is opened, never on a timer.
  */
-import { useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Link, NavLink, useParams } from 'react-router'
 import { NotFoundPage, Shell, useTitle } from '../../app/Shell'
 import { useToast } from '../../components/Toasts'
-import { Brand, Button, buttonClass, Check, CopyButton, Dialog, Empty, Field, Notice, Status } from '../../components/ui'
+import { Brand, Button, buttonClass, Check, Dialog, Empty, Field, Notice, OneTimeLink, Status } from '../../components/ui'
 import { rejection } from '../../domain/messages'
 import type { Failure } from '../../services/competitionService'
 import { refreshAccount, request, useAccount, useLoad } from '../../services/live/api'
-import { PostForm } from '../account/AccountPage'
+import { AccountPending, PostForm } from '../account/AccountPage'
 import './admin.css'
 
 const SECTIONS = [['', 'Overview'], ['rooms', 'Rooms'], ['accounts', 'Accounts'], ['settings', 'Platform settings'], ['limits', 'Limits reached'], ['audit', 'Audit history']] as const
@@ -37,16 +37,40 @@ interface AuditEntry { id: number; at: number; actor: string; action: string; ro
 
 const when = (at: number) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 
+/** Opens the password prompt over whatever is on screen, so nothing typed there is lost. */
+const AskPassword = createContext(() => {})
+
+/** Says why an action failed. If the hour of administration is over, asks for the password instead. */
+function useProblem() {
+  const toast = useToast()
+  const ask = useContext(AskPassword)
+  return (failure: Failure) => (failure.code === 'CONFIRM_PASSWORD' ? ask() : toast({ tone: 'stop', title: failure.detail ?? rejection(failure.code).title, text: rejection(failure.code).next }))
+}
+
+function PasswordForm({ onDone }: { onDone: () => void }) {
+  const [password, setPassword] = useState('')
+  return (
+    <PostForm path="/account/admin-session" body={{ password }} submit="Continue" variant="primary" onDone={onDone}>
+      <Field label="Your password" hint="Asked once an hour before administration.">
+        {(p) => <input {...p} className="input" type="password" required autoFocus autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}
+      </Field>
+    </PostForm>
+  )
+}
+
 export function ConsolePage() {
   const section = useParams().section ?? ''
   const account = useAccount()
   // Changes when the password has been confirmed, so the page below loads again.
   const [confirmed, setConfirmed] = useState(0)
+  const [asking, setAsking] = useState(false)
+  const toast = useToast()
   useTitle('Platform console')
-  if (!account) return <Shell narrow><p role="status">Loading…</p></Shell>
+  if (!account) return <AccountPending />
   if (!account.me) return <Shell narrow><Empty title="Sign in first" actions={<Link className={buttonClass({ variant: 'primary' })} to="/account" state={{ from: '/admin' }}>Sign in</Link>}>The platform console is for administrators.</Empty></Shell>
   if (!account.me.admin) return <NotFoundPage />
   return (
+    <AskPassword value={() => setAsking(true)}>
     <div className="admin">
       <header className="admin__bar on-desk">
         <Brand to="/admin" size={17} />
@@ -66,23 +90,17 @@ export function ConsolePage() {
         {section === 'limits' && <Limits onConfirmed={() => setConfirmed(confirmed + 1)} />}
         {section === 'audit' && <Audit onConfirmed={() => setConfirmed(confirmed + 1)} />}
       </main>
+      <Dialog title="Confirm it’s you" open={asking} onClose={() => setAsking(false)}>
+        <PasswordForm onDone={() => { setAsking(false); toast({ tone: 'go', title: 'Confirmed', text: 'Now do that again.' }) }} />
+      </Dialog>
     </div>
+    </AskPassword>
   )
 }
 
 /** Shows a page's data, or asks for the password, or says what went wrong. */
 function Loaded<T>({ load, onConfirmed, children }: { load: { data: T | null; failure: Failure | null; reload: () => void }; onConfirmed: () => void; children: (data: T) => ReactNode }) {
-  const [password, setPassword] = useState('')
-  if (load.failure?.code === 'CONFIRM_PASSWORD')
-    return (
-      <div className="admin__form">
-        <PostForm path="/account/admin-session" body={{ password }} submit="Continue" variant="primary" onDone={onConfirmed}>
-          <Field label="Your password" hint="Asked once an hour before administration.">
-            {(p) => <input {...p} className="input" type="password" required autoFocus autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}
-          </Field>
-        </PostForm>
-      </div>
-    )
+  if (load.failure?.code === 'CONFIRM_PASSWORD') return <div className="admin__form"><PasswordForm onDone={onConfirmed} /></div>
   if (load.failure) return <Notice tone="stop" role="alert" title={rejection(load.failure.code).title} actions={<Button size="sm" onClick={load.reload}>Try again</Button>}>{rejection(load.failure.code).next}</Notice>
   return load.data ? <>{children(load.data)}</> : <p role="status">Loading…</p>
 }
@@ -175,13 +193,15 @@ function Rooms({ onConfirmed }: { onConfirmed: () => void }) {
 
 function Inspect({ room, onDone }: { room: RoomRow; onDone: () => void }) {
   const toast = useToast()
+  const problem = useProblem()
   const names = useLoad<string[]>(`/admin/rooms/${room.code}/names`)
   const [reason, setReason] = useState('')
   const suspended = room.state === 'suspended'
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     const result = await request('POST', `/admin/rooms/${room.code}/suspension`, { suspended: !suspended, reason })
-    toast(result.ok ? { tone: 'go', title: suspended ? 'Room restored' : 'Room suspended' } : { tone: 'stop', title: result.detail ?? rejection(result.code).title, text: rejection(result.code).next })
+    if (!result.ok) return problem(result)
+    toast({ tone: 'go', title: suspended ? 'Room restored' : 'Room suspended' })
     onDone()
   }
   return (
@@ -210,19 +230,20 @@ function Inspect({ room, onDone }: { room: RoomRow; onDone: () => void }) {
 
 function Accounts() {
   const toast = useToast()
+  const problem = useProblem()
   const [email, setEmail] = useState('')
   const [link, setLink] = useState<{ title: string; url: string } | null>(null)
   const run = async (path: string, body: object | undefined, done: (data: { code: string } | null) => void) => {
     const result = await request<{ code: string } | null>('POST', path, body)
     if (result.ok) done(result.data)
-    else toast({ tone: 'stop', title: result.detail ?? rejection(result.code).title, text: rejection(result.code).next })
+    else problem(result)
   }
   // The code goes after the #, so it is never sent to a server by opening the link.
   const show = (title: string, page: string) => (data: { code: string } | null) => setLink({ title, url: `${location.origin}/account/${page}#${data!.code}` })
   return (
     <div className="stack admin__form">
       <h1>Accounts</h1>
-      {link && <Notice tone="go" role="status" title={link.title} actions={<CopyButton text={link.url} label="Copy link" />}>It works once, within 7 days, and can’t be shown again.</Notice>}
+      {link && <Notice tone="go" role="status" title={link.title} actions={<OneTimeLink url={link.url} label="Copy link" />}>It works once, within 7 days, and can’t be shown again.</Notice>}
       <section>
         <h2>Invite an organiser</h2>
         <p>LiveLight sends no email. Make a link and pass it on yourself.</p>
@@ -254,6 +275,7 @@ function SettingsSection({ onConfirmed }: { onConfirmed: () => void }) {
 
 function SettingsForm({ saved, onSaved }: { saved: Settings; onSaved: () => void }) {
   const toast = useToast()
+  const problem = useProblem()
   const [draft, setDraft] = useState(saved)
   const set = (patch: Partial<Settings>) => setDraft({ ...draft, ...patch })
   const number = (label: string, key: 'maxCapacity' | 'maxActiveRooms' | 'guestRetentionDays' | 'ownerRetentionDays', min: number, max: number, hint: string) => (
@@ -264,8 +286,8 @@ function SettingsForm({ saved, onSaved }: { saved: Settings; onSaved: () => void
   const save = async (e: FormEvent) => {
     e.preventDefault()
     const result = await request('PUT', '/admin/settings', draft)
-    toast(result.ok ? { tone: 'go', title: 'Settings saved' } : { tone: 'stop', title: result.detail ?? rejection(result.code).title, text: rejection(result.code).next })
-    if (!result.ok) return
+    if (!result.ok) return problem(result)
+    toast({ tone: 'go', title: 'Settings saved' })
     onSaved()
     // The banner and the create page follow these settings.
     void refreshAccount()

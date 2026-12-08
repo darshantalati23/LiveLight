@@ -14,12 +14,20 @@ export async function request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path
       signal: AbortSignal.timeout(20_000),
     })
     const text = await response.text()
-    const data: unknown = text ? JSON.parse(text) : null
+    let data: unknown
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      // A proxy's HTML page. nginx answers this way when one address sends too much.
+      return { ok: false, code: response.status === 429 ? 'RATE_LIMITED' : 'SERVICE_UNAVAILABLE' }
+    }
     if (response.ok) return { ok: true, data: data as T }
     const error = data as { code?: RejectionCode; detail?: string | null } | null
+    // Signed out in another tab, or expired: every page should offer signing in again.
+    if (error?.code === 'SIGNED_OUT' && account?.me) void refreshAccount()
     return { ok: false, code: error?.code ?? (response.status === 429 ? 'RATE_LIMITED' : 'SERVICE_UNAVAILABLE'), detail: error?.detail ?? undefined }
   } catch {
-    // No network, a timeout, or a proxy's HTML error page instead of JSON.
+    // No network, or a timeout.
     return { ok: false, code: 'SERVICE_UNAVAILABLE' }
   }
 }
@@ -56,6 +64,7 @@ export interface AccountState {
 
 let account: AccountState | null = null
 let asked = false
+let failed = false
 const listeners = new Set<() => void>()
 
 /** Call after signing in or out. */
@@ -64,7 +73,15 @@ export async function refreshAccount() {
   const result = await request<AccountState>('GET', '/account')
   if (result.ok) account = result.data
   else asked = false
+  failed = !result.ok
   listeners.forEach((l) => l())
+}
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
 }
 
 /** Null until the server has answered once. Only decides what to show; the server decides what is allowed. */
@@ -72,14 +89,11 @@ export function useAccount(): AccountState | null {
   useEffect(() => {
     if (!asked && !isDemo) void refreshAccount()
   }, [])
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
-    () => account,
-  )
+  return useSyncExternalStore(subscribe, () => account)
 }
+
+/** True when the last try to reach the server failed. */
+export const useAccountFailed = () => useSyncExternalStore(subscribe, () => failed)
 
 // ---- Event setups ----
 
@@ -203,7 +217,7 @@ export interface Report {
   people: { id: string; name: string; status: string; team: string | null; counts: Counts; points: number }[]
   tallies: { contestantId: string; all: Counts; byStage: Record<string, Counts> }[]
   ledger: LedgerLine[]
-  answers: { at: number; stageId: string; question: number; attempt: number; mode: BuzzMode; position: number; participant: string; contestant: string; offsetMs: number; result: string | null; points: number | null; judgedBy: string | null; outcome: string | null }[]
+  answers: { at: number; stageId: string; question: number; attempt: number; mode: BuzzMode; position: number; participant: string; contestant: string; offsetMs: number; result: string | null; points: number | null; undone: boolean; judgedBy: string | null; outcome: string | null }[]
   complete: boolean
   truncated: boolean
 }

@@ -267,7 +267,7 @@ function ReportView({ report: r }: { report: Report }) {
                   <td className="num">{a.position}</td>
                   <td>{a.participant}{team && <span className="muted"> · {a.contestant}</span>}</td>
                   <td>{a.result ?? (a.outcome ? 'not reached' : 'open')}</td>
-                  <td className="r">{a.points === null ? '' : signed(a.points)}</td>
+                  <td className="r">{a.points === null ? '' : signed(a.points)}{a.undone && <span className="muted"> undone</span>}</td>
                   <td>{a.judgedBy}</td>
                   <td className="r">{(a.offsetMs / 1000).toFixed(2)} s</td>
                 </tr>

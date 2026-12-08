@@ -8,7 +8,7 @@ import { Button, buttonClass, Field, Notice } from '../../components/ui'
 import { describeRejection, rejection } from '../../domain/messages'
 import type { Failure } from '../../services/competitionService'
 import '../workspace/workspace.css'
-import { refreshAccount, request, useAccount } from '../../services/live/api'
+import { refreshAccount, request, useAccount, useAccountFailed } from '../../services/live/api'
 
 function Text({ label, value, onChange, hint, type = 'text', autoComplete }: { label: string; value: string; onChange: (v: string) => void; hint?: string; type?: string; autoComplete?: string }) {
   return (
@@ -43,6 +43,20 @@ export function PostForm({ path, body, submit, variant = 'go', onDone, children 
   )
 }
 
+/** While the server has not yet said who is signed in. */
+export function AccountPending() {
+  const failed = useAccountFailed()
+  return (
+    <Shell narrow>
+      {failed ? (
+        <Notice tone="stop" role="alert" title={rejection('SERVICE_UNAVAILABLE').title} actions={<Button size="sm" onClick={() => void refreshAccount()}>Try again</Button>}>Check your connection.</Notice>
+      ) : (
+        <p role="status">Loading…</p>
+      )}
+    </Shell>
+  )
+}
+
 const PASSWORD_HINT = 'At least 10 characters. A few unrelated words work well.'
 
 /** `/account/register#code`, `/account/reset#code` and `/account/admin-setup`. The code never reaches a server log. */
@@ -62,7 +76,7 @@ export function AccountPage() {
   // Only ever a path inside this app: it comes from our own links, not from the address.
   const done = () => void navigate(state?.from ?? '/workspace', { replace: true })
 
-  if (!account) return <Shell narrow className="account"><p role="status">Loading…</p></Shell>
+  if (!account) return <AccountPending />
   if (section === 'reset')
     return (
       <Shell narrow className="account">
@@ -136,7 +150,7 @@ function Manage() {
       <p className="small muted">Signing out also closes any event you have open in this browser. The event itself carries on.</p>
       <section className="section">
         <h2>Change password</h2>
-        <PostForm path="/account/password" body={{ current, password }} submit="Change password" variant="primary" onDone={() => { setCurrent(''); setPassword(''); toast({ tone: 'go', title: 'Password changed', text: 'Other devices have been signed out.' }) }}>
+        <PostForm path="/account/password" body={{ current, password }} submit="Change password" variant="primary" onDone={() => { setCurrent(''); setPassword(''); toast({ tone: 'go', title: 'Password changed', text: 'Other devices are signed out. Open running events again from Your events.' }) }}>
           <Text label="Current password" type="password" value={current} onChange={setCurrent} autoComplete="current-password" />
           <Text label="New password" type="password" value={password} onChange={setPassword} hint={PASSWORD_HINT} autoComplete="new-password" />
         </PostForm>

@@ -43,7 +43,7 @@ export function Results() {
           </>
         )}
         <Button icon="download" onClick={() => download(`${fileSlug(room)}-standings.csv`, standingsCsv(room), 'text/csv')}>Standings CSV</Button>
-        <a className={buttonClass()} href={`/display/${room.code}`} target="_blank" rel="noreferrer">Podium on the big screen</a>
+        {can('display') && <a className={buttonClass()} href={`/display/${room.code}`} target="_blank" rel="noreferrer">Podium on the big screen</a>}
         {isHost && <Link className={buttonClass({ variant: 'quiet' })} to={`/create?from=${room.code}`}>Run it again</Link>}
       </div>
 

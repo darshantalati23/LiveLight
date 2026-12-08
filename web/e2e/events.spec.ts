@@ -161,6 +161,7 @@ test('C, G and H: a crew shares one event, one answer scores once, and a removed
   await shot(host, 'crew-desktop')
   await shot(assistant, 'assistant-desktop')
   await host.getByRole('listitem').filter({ hasText: 'Quinn' }).getByRole('button', { name: 'Remove' }).click()
+  await host.getByRole('button', { name: 'Remove co-host' }).click()
   await expect(quizmaster.getByText('You no longer have access to this competition')).toBeVisible()
   await quizmaster.reload()
   await expect(quizmaster.getByText('You no longer have access to this competition')).toBeVisible()

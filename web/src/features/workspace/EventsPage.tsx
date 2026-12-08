@@ -103,11 +103,11 @@ function OwnedEvents({ days }: { days: number }) {
                     <td><Status tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Status></td>
                     <td>
                       <div className="workspace__actions">
-                        <Button size="sm" variant="primary" onClick={() => void open(r.code)}>{STATUS[r.status].action}</Button>
-                        {r.status !== 'lobby' && <Link className={buttonClass({ size: 'sm' })} to={`/reports/${r.code}`}>Report</Link>}
-                        <Link className={buttonClass({ size: 'sm', variant: 'quiet' })} to={`/create?from=${r.code}`}>Duplicate</Link>
-                        <Button size="sm" variant="quiet" onClick={() => void saveTemplate(r)}>Save as template</Button>
-                        {(r.status === 'lobby' || r.status === 'finished') && <Button size="sm" variant="quiet" onClick={() => setDeleting(r)}>Delete…</Button>}
+                        <Button size="sm" variant="primary" aria-label={`${STATUS[r.status].action} ${r.name}`} onClick={() => void open(r.code)}>{STATUS[r.status].action}</Button>
+                        {r.status !== 'lobby' && <Link className={buttonClass({ size: 'sm' })} to={`/reports/${r.code}`} aria-label={`Report for ${r.name}`}>Report</Link>}
+                        <Link className={buttonClass({ size: 'sm', variant: 'quiet' })} to={`/create?from=${r.code}`} aria-label={`Duplicate ${r.name}`}>Duplicate</Link>
+                        <Button size="sm" variant="quiet" aria-label={`Save as template: ${r.name}`} onClick={() => void saveTemplate(r)}>Save as template</Button>
+                        {(r.status === 'lobby' || r.status === 'finished') && <Button size="sm" variant="quiet" aria-label={`Delete… ${r.name}`} onClick={() => setDeleting(r)}>Delete…</Button>}
                       </div>
                     </td>
                   </tr>
