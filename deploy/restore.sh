@@ -16,7 +16,7 @@ docker compose exec -T db pg_restore -U livelight -d livelight_restore --exit-on
 docker compose stop server
 # Whatever happens next, the server comes back.
 trap 'docker compose up -d --wait server' EXIT
-sql "ALTER DATABASE livelight RENAME TO $old"
-sql 'ALTER DATABASE livelight_restore RENAME TO livelight'
+# Both or neither: psql runs one -c as one transaction.
+sql "ALTER DATABASE livelight RENAME TO $old; ALTER DATABASE livelight_restore RENAME TO livelight"
 echo "Restored. The replaced data is in $old. When you no longer need it:"
 echo "  docker compose exec db dropdb -U livelight $old"
