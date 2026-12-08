@@ -15,7 +15,7 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   use: { trace: 'retain-on-failure' },
   projects: [
-    { name: 'live', testMatch: 'live.spec.ts', use: { ...desktop, baseURL: 'http://localhost:4173' } },
+    { name: 'live', testMatch: ['live.spec.ts', 'events.spec.ts'], use: { ...desktop, baseURL: 'http://localhost:4173' } },
     { name: 'demo', testMatch: 'demo.spec.ts', use: { ...desktop, baseURL: 'http://localhost:4174' } },
   ],
   webServer: [
