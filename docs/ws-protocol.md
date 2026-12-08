@@ -20,9 +20,9 @@ Commands keep the version 1 envelope and receive the existing acknowledgement.
 
 `capturing` is a game phase. `timer.kind` can be `capture`. `pass` is a judgement and `exhausted` is a Ranked outcome. Host queue rows include position, contestant and contributing participant. A participant gets their own authoritative queue position. A reconnect recovers the latest committed version without replaying a buzzer press.
 
-`/api/v1/rooms/{code}/live?role=host|participant|display|spectator`
+`/api/v1/rooms/{code}/live?role=host|cohost|participant|display|spectator`
 
-Raw WebSocket, one JSON object per text message, 8 KB at most from a client. The session cookie is sent with the handshake; a wrong `Origin` is refused with 403.
+Raw WebSocket, one JSON object per text message, 24 KB at most from a client. The session cookie is sent with the handshake; a wrong `Origin` is refused with 403.
 
 ## Client to server
 
@@ -46,6 +46,8 @@ Raw WebSocket, one JSON object per text message, 8 KB at most from a client. The
 | Host | `participant.status` | `ids`, `status` (`active`, `suspended`, `removed`) | |
 | Host | `participant.rename` | `participantId`, `name` | |
 | Host | `display.set` | any of `scene`, `announcement`, `hideScores` | |
+
+**Co-hosts** send the same commands as the host. Each needs [its permission](architecture.md#who-may-do-what), and a refusal is `FORBIDDEN`. They receive the host view with `you` (name and permissions). Without a permission that needs scores, they get scores only when the room does. Changed permissions arrive with the next snapshot, and removal closes the connection with 4401.
 
 There is no participant id in `buzz` or `ready`: the session says who is pressing. Display and spectator connections cannot send commands.
 
@@ -81,6 +83,7 @@ There is no participant id in `buzz` or `ready`: the session says who is pressin
 | 4403 | Spectating is off | Stops |
 | 4404 | No such room | Stops |
 | 4408 | Too slow or silent | Reconnects |
+| 4429 | Too many connections for this session, room or server | Reconnects |
 | Other | Network or restart | Reconnects |
 
 ## Client rules

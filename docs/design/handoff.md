@@ -12,7 +12,9 @@ Screens depend on [`CompetitionService`](../../web/src/services/competitionServi
 
 `services/live/protocol.ts` turns the server's messages into the `Room` the screens already used. Parts a role is not sent are left empty.
 
-`isDemo` hides controls the server does not support. Pages that exist only in the demonstration are in `app/DemoRoutes.tsx`.
+`isDemo` hides controls the server does not support. `app/DemoRoutes.tsx` and `app/LiveRoutes.tsx` hold the pages that differ, and only one of them is in each build.
+
+Organiser pages (account, events, report, replay, console) are ordinary requests through `services/live/api.ts`: `request` for actions, `useLoad` for reading, `useAccount` for who is signed in. They do not touch `CompetitionService`. A co-host's desk is the host desk with `can(permission)` deciding which controls exist.
 
 The live desk reuses Signal Desk's queue, controls, people table, team list and stage panels. A Ranked capture displays a queue and countdown with judgement enabled after closure. Rebound shows exclusions and earlier attempts. Team self-selection appears on the phone in the lobby when enabled. Participant lockout copy comes from the server's eligibility projection. Public scenes use the server's team names, stage status and permitted scores.
 
