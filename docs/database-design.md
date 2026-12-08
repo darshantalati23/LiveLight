@@ -1,6 +1,6 @@
 # Database design
 
-PostgreSQL, created by Flyway from [`V1__initial_schema.sql`](../server/src/main/resources/db/migration/V1__initial_schema.sql). Access is plain SQL through Spring's `JdbcClient`; there is no ORM.
+PostgreSQL is managed by Flyway. [V2](../server/src/main/resources/db/migration/V2__competition_engine.sql) keeps V1 intact and backfills individual contestants, Classic attempts and scoring attribution from existing rows. Access uses plain SQL through Spring's `JdbcClient`.
 
 ```mermaid
 erDiagram
@@ -11,16 +11,25 @@ erDiagram
   rooms ||--o{ processed_commands : remembers
   stages ||--o{ rounds : contains
   rounds ||--|{ attempts : "is opened as"
-  attempts ||--o| buzzes : "is won by"
+  rooms ||--o{ teams : has
+  teams o|--o{ participants : groups
+  rooms ||--o{ contestants : ranks
+  stages ||--o{ stage_eligibility : admits
+  contestants ||--o{ stage_eligibility : qualifies
+  attempts ||--o{ buzzes : orders
+  participants ||--o{ buzzes : presses
+  contestants ||--o{ buzzes : receives
   buzzes ||--o| score_entries : "is scored as"
-  participants ||--o{ score_entries : earns
+  contestants ||--o{ score_entries : earns
 ```
 
 ## Constraints that carry the rules
 
 | Constraint | Why |
 |---|---|
-| `buzzes UNIQUE (attempt_id)` | Two winners cannot both commit, even if application code is wrong |
+| `buzzes UNIQUE (attempt_id, position)` plus attempt-mode FK and position check | Classic and Rebound can only use position 1. Ranked can use consecutive positions assigned by the server |
+| `buzzes UNIQUE (attempt_id, contestant_id)` | Two members of the same team cannot both enter a Ranked queue |
+| Partial unique index on active stages | At most one stage runs in a room |
 | `(x_id, room_id)` foreign keys | A buzz or score can never mix two rooms |
 | `score_entries UNIQUE (buzz_id)` | One answer is scored once |
 | `score_entries UNIQUE (reverses_id)` | One entry is undone once |
@@ -29,7 +38,7 @@ erDiagram
 | `processed_commands` primary key (room, actor, command id) | A retry finds the first result |
 | `room_events` primary key (room, seq) | History has no gaps overwritten or numbers shared |
 
-Teams are not modelled. When they go live, buzzes and scores gain a `team_id`. Ranked mode would replace `UNIQUE (attempt_id)` with `UNIQUE (attempt_id, position)`.
+A contestant owns an individual participant or a team. It shares that entity's UUID. Buzzes preserve both the contestant and the person who pressed. Score entries reference the same ownership as the judged buzz and store the stage, optional round and host-session audit ID. Reversals retain the original owner's stage. Existing sessions receive random audit IDs, and historic actions keep their earlier attribution.
 
 ## Indexes
 

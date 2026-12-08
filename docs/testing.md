@@ -35,9 +35,15 @@ The browser tests start the real server jar (`./mvnw package -DskipTests` first)
 | A whole event in separate browsers, an offline phone, a killed server, recovery on another device | `e2e/live.spec.ts` |
 | No sideways scrolling at 360, 390, 768, 1024, 1366 and 1440 px | `e2e/live.spec.ts` |
 | Demonstration: classic, ranked, rebound, reconnection, projector | `e2e/demo.spec.ts` |
+| Live Ranked order and exclusive deadline, Rebound team exclusions, team policies, qualification and stage-local reversals | `AdvancedCompetitionTest` |
+| 50 simultaneous team members in Classic and Ranked, in addition to the five individual trials | `ArbitrationTest` |
+| Flyway upgrades a V1 room with a resolved attempt, score and reversal in a separate schema | `CompetitionMigrationTest` |
+| Live Ranked, team Rebound and a three-stage competition across independent contexts | `e2e/live.spec.ts` |
+
+The suite defaults to Chromium. Run `npx playwright install firefox webkit` and set `LIVELIGHT_BROWSER=firefox` or `LIVELIGHT_BROWSER=webkit` for the other engines. Set `LIVELIGHT_TEST_JAR` when testing a separately built jar, for example one copied from the Compose server. The backend helper binds port 18080, and Vite previews bind ports 4173 and 4174. Run one browser suite at a time.
 
 ## What this does not show
 
 - The 50-player test checks correctness under contention on one machine. It is not a load or scalability benchmark.
-- Browser tests use desktop Chromium with phone-sized windows. No physical phone, Safari or Firefox has been tested.
-- Nothing has been checked with a screen reader.
+- Playwright uses desktop browser binaries with phone-sized windows. Its WebKit run is distinct from Safari on a physical Apple device.
+- Hosted tests with physical phones, projectors, venue networks and assistive technology remain in the [manual acceptance checklist](manual-acceptance-testing.md).

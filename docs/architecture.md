@@ -24,6 +24,25 @@ flowchart LR
 
 Controllers and the WebSocket handler only parse and delegate.
 
+The engine remains a modular monolith. `RoundService` uses a shared attempt lifecycle with small mode-specific branches. `TeamService` owns membership and eligibility policy, `StageService` controls activation and qualification, and `ScoreService` appends ledger entries. PostgreSQL arbitrates serialized commands and constrains recorded outcomes. All three modes use the same session, command acknowledgement and snapshot delivery paths.
+
+```mermaid
+sequenceDiagram
+  participant Browser
+  participant Gateway
+  participant PostgreSQL
+  participant Publisher
+  Browser->>Gateway: Authenticated command with attempt or stage ID
+  Gateway->>PostgreSQL: Lock room and check session and deadline
+  Gateway->>PostgreSQL: Write state, score, history and acknowledgement together
+  PostgreSQL-->>Gateway: Commit
+  Gateway-->>Browser: Acknowledge the command
+  Publisher->>PostgreSQL: Read a consistent room snapshot
+  Publisher-->>Browser: Send the role's projection
+```
+
+The timer sweep runs the same expiry rule under the room lock. A Ranked window persists in the room timer, so closing the host browser or restarting the application leaves the committed queue and deadline available.
+
 ## One command, start to finish
 
 ```mermaid

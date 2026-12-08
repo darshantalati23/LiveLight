@@ -2,7 +2,7 @@
 
 LiveLight turns phones into buzzers for quizzes. A host runs the desk, players press, a projector shows the room what is happening.
 
-Phase 1 makes one complete competition real: independent devices, one server, results that survive a restart.
+LiveLight runs on independent devices with Classic, Ranked and Rebound races backed by PostgreSQL. Hosts can run individual or team events through several qualifying stages.
 
 ## Who does what
 
@@ -19,7 +19,13 @@ Room creation, joining, passcode, host approval, capacity, entry lock, late join
 
 ## Demonstration only
 
-These still run in the browser simulation (`npm run demo`) and are hidden in the live app: teams, ranked and rebound modes, several stages and qualification, co-organisers, reports and replay, duplicating an event, templates, platform administration, the design lab.
+Co-organisers, detailed reports and replay, duplicating an event, templates, platform administration and the design lab are available in the browser simulation.
+
+## Competition engine
+
+- Classic gives the first eligible contestant the opportunity. Ranked captures one position per contestant and advances after an incorrect answer or pass. Rebound reopens the same question with a fresh attempt ID and excludes a contestant who already answered incorrectly or passed.
+- Teams share a score. The ledger records which person buzzed and which host session judged. A stage can admit any member, only the captain or only the selected player.
+- Hosts configure upcoming stages, close the active stage after resolving play, and explicitly choose qualified contestants. Suggested ranks include ties at the cut. Overall scores carry forward, while stage standings show entries for the selected stage.
 
 ## Not in this phase
 

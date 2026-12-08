@@ -60,7 +60,12 @@ Migrations are in `server/src/main/resources/db/migration`. Flyway applies new o
 | | Live | Demonstration |
 |---|---|---|
 | Classic buzzer, practice, reopening, scoring, undo, timers, pause, big screen, spectators, recovery, standings CSV | Yes | Yes |
-| Teams, ranked and rebound modes, several stages, co-organisers, reports, replay, templates, admin screens, design lab | No | Yes |
+| Teams, member/captain/selected-player eligibility, Ranked and Rebound, stages and qualification | Yes | Yes |
+| Co-organisers, detailed reports, replay, templates, admin screens, design lab | No | Yes |
+
+For a team or multi-stage event, choose **Advanced event** on the creation page. Use **Teams** in the lobby to assign players and select captains. Use **Stages** to edit upcoming rules and confirm qualifiers once a stage finishes. Team assignment closes at event start. The host can correct scores from the score history.
+
+The [manual acceptance checklist](docs/manual-acceptance-testing.md) is for the hosted release.
 
 ## Tests
 

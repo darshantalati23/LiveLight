@@ -1,5 +1,25 @@
 # WebSocket protocol, version 1
 
+## Teams, stages and competition attempts
+
+Commands keep the version 1 envelope and receive the existing acknowledgement.
+
+| Command | Role | Payload |
+|---|---|---|
+| `team.save` / `team.remove` | Host | Save accepts `name` and optional `teamId`. Remove names an unused `teamId` |
+| `team.assign` | Host | `participantIds` or `participantId`, optional `teamId` to assign |
+| `team.select` | Participant | `teamId`, with the participant identified by the session |
+| `team.captain` / `team.player` | Host | `teamId` and optional `participantId` |
+| `stage.save` | Host | Optional `stageId`, name, mode, teamPolicy, questions, correct, incorrect, partial, captureMs and qualifyCount |
+| `stage.complete` | Host | `stageId`, after play and timers settle |
+| `stage.advance` | Host | Completed `stageId`, `nextStageId` and explicitly chosen `contestantIds` |
+| `round.arm` | Host | `practice` and current `stageId`. Stage ID is required beyond the first stage |
+| `judge` | Host | Envelope `attemptId`, result and optional points. Ranked requires the active `buzzId` |
+| `score.adjust` | Host | `contestantId`, current `stageId`, delta, action and note. Classic accepts the old participant ID field |
+| `timer.start` / `timer.hold` / `timer.add` | Host | Timer settings and current `stageId` with envelope `attemptId` when attached to an attempt. Ranked answer timers require the active `buzzId` |
+
+`capturing` is a game phase. `timer.kind` can be `capture`. `pass` is a judgement and `exhausted` is a Ranked outcome. Host queue rows include position, contestant and contributing participant. A participant gets their own authoritative queue position. A reconnect recovers the latest committed version without replaying a buzzer press.
+
 `/api/v1/rooms/{code}/live?role=host|participant|display|spectator`
 
 Raw WebSocket, one JSON object per text message, 8 KB at most from a client. The session cookie is sent with the handshake; a wrong `Origin` is refused with 403.

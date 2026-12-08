@@ -1,0 +1,25 @@
+# Hosted manual acceptance
+
+Every row awaits manual verification on the hosted build. Use independent sessions for host, participant and audience roles. Record the build, browser and device, then enter observations and mark the outcome.
+
+| ID | Feature and sessions | Preconditions | Actions | Expected result | Actual result | Pass / fail |
+|---|---|---|---|---|---|---|
+| M01 | Creation and recovery. Two host browsers | New event | Create a room, save its recovery key, recover from browser two, then attempt a command in browser one | Browser two owns the room and browser one loses host access | | |
+| M02 | Room code and QR. Host and two phones | Lobby open | Join one phone by code and scan the projector QR with the second | Both reach the same lobby with separate identities | | |
+| M03 | Passcode and approval. Host and phone | Require passcode and approval | Try a wrong code, enter the right passcode, attempt play before approval, then approve | Wrong passcode fails. The pending player gains access only after approval | | |
+| M04 | Classic individual and practice. Host and three phones | Two approved participants | Play practice, start, buzz from two phones together, judge correct, reopen after another wrong answer | Practice earns zero. One winner gets an answer. Wrong answer excludes that player on reopen | | |
+| M05 | Team membership. Host and six phones | Three team names, optional self-selection on | Join and select teams, move one member from the host desk, rename a team, remove an unused team, then start | Roster updates on all screens. Membership locks at start. One shared score per team | | |
+| M06 | Captain and selected-player access. Host and two teammates | Separate stages with Captain and Selected rules | Set captain, try with both phones, advance, pick selected player between questions | Only the authorized phone can buzz. Each other phone explains why it is locked | | |
+| M07 | Ranked queue. Host, four phones, projector | Ranked with a five-second window | Buzz on three phones, try judging during capture, judge wrong then pass, judge the third answer correct | Queue order persists. Capture finishes before judging. Each judgement affects the intended answer | | |
+| M08 | Rebound attempts. Host and two teams | Rebound event | Let a team miss, reopen, ask a different member of the first team to press, then let the other team answer | Same question number, new attempt. First team stays excluded. Scores identify the contributors | | |
+| M09 | Stage qualification and ties. Host and four phones | Create qualifiers, semifinal and final with different rules | End qualifiers on a tie at the cut, choose the next roster, advance through final | Tied contestants are suggested together. Eliminated phones stay locked after refreshing | | |
+| M10 | Scoring and corrections. Host and player | Play two stages | Award partial credit, apply a negative correction, reverse a specific earlier entry, switch standings scope | Overall and stage totals match the ledger. Repeating a reversal changes nothing | | |
+| M11 | Projector, spectator and privacy. Host, display and audience browsers | Played event with scores | Toggle hide scores and rotate through leaderboard, podium, stage, winner and completed scenes | Scores follow visibility. Stage and winner announcements stay legible. Audience views have no admin controls | | |
+| M12 | Timers and pause. Host and two phones | Timed question and answer plus Ranked stage | Pause and resume an active timer. Let a buzz deadline and capture deadline expire | Phones lock on pause. Resume preserves time. Expiry follows server state | | |
+| M13 | Shared network contention. Host, projector and several physical phones | Join over one Wi-Fi network | Press together on multiple phones in Classic and Ranked | One Classic winner and at most one Ranked position per contestant | | |
+| M14 | Mobile handoff. Physical phones on different connections | Hosted event and participating phone | Change a phone from Wi-Fi to mobile data during capture or Rebound. Reload and return | The phone reconnects to the correct queue position or attempt. Earlier presses do not transfer | | |
+| M15 | Host disconnect and finish. Host and audiences | Open a Ranked capture | Close host browser, wait for capture to end, reconnect, finish, then try to open another question | Capture closes with host away. Scores persist. The finished event stays closed | | |
+| M16 | Keyboard and assistive technology. Desktop and screen reader | Live host and player views | Use Tab, Shift+Tab and shortcuts. Open and dismiss dialogs. Listen for buzzer state updates | Focus is visible and returns after a dialog. Shortcuts respect inputs. State announcements are intelligible | | |
+| M17 | Real mobile browsers. iPhone Safari and Android Chrome | Hosted event | Join with QR, rotate each device, try touch controls, reconnect after backgrounding | Tap targets and buzzer state stay readable. Both orientations fit the screen | | |
+
+M02 and M13–M17 include physical phone, venue, network or assistive-technology verification. Every test remains deferred until hosting is available.

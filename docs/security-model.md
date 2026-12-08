@@ -35,6 +35,12 @@ Views are separate Java records; database rows are never serialised.
 
 Players who are awaiting approval or removed get no game data. If the host turns spectators off, the big screen opens only in a browser that is also hosting the room.
 
+Host sessions authorize team assignment, role changes, stage rules, advancement and ledger writes. Participant team selection uses the session's participant ID and requires the room's self-selection setting and an unlocked lobby membership. Contestant, participant, stage and team lookups include the room. Host audit identifiers are independent UUIDs, separate from cookie tokens and token hashes.
+
+Host projections include full queue, qualification results for the desk, scoring rules and ledger. Public views and participant views omit those records. A participant receives their own Ranked position and eligibility reason. When scores are hidden, projections withhold standings, stage standings and award values across all scenes. **Hide scores** continues to apply at the finish. The **Not until the end** visibility option reveals scores at the finish when the explicit hide flag is clear.
+
+The command envelope allows 24 KiB for up to 500 contestant UUIDs in a bulk operation. Team count is bounded by room capacity, stage definitions by 20, and capture windows by 100–5,000 ms. Lobby team changes, capture expiry, role changes and scoring share the room's transaction lock.
+
 ## Abuse limits
 
 Per address: 30 wrong passcodes and 10 wrong recovery keys a minute for each room, 30 new rooms a minute. Per connection: 40 commands in 10 seconds. Counters are in memory.

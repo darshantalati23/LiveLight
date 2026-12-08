@@ -1,5 +1,11 @@
 # REST API
 
+## Live competition configuration
+
+`POST /api/v1/rooms` accepts `participation` (`individual` or `team`), `selfSelectTeams`, `teamNames`, and an ordered `stages` array. Each stage accepts `name`, `mode` (`classic`, `ranked`, `rebound`), `teamPolicy` (`any`, `captain`, `selected`), `questions`, `scoring` (`correct`, `incorrect`, `partial`), `captureMs`, and `qualifyCount`. Requests with top-level `questions` and `scoring` alone create one individual Classic stage.
+
+The room preview advertises participation and entry status. Team selection is an authenticated command after joining. REST snapshots and WebSocket snapshots share the same role-specific shape. The host receives team rosters, stage rules, queues, standings and ledger history. Contestants receive their own team and eligibility. Spectators and projectors receive the current stage and public standings when permitted.
+
 Base path `/api/v1`. JSON. Every `POST` needs an `Origin` header for this site (browsers send it; with `curl` add `-H "Origin: http://localhost:8080"`).
 
 | Method and path | Needs | Does |
