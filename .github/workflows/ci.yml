@@ -39,6 +39,15 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chromium
+          - browser: firefox
+          # Playwright's WebKit keeps sockets open when told to go offline, so it cannot play "a lost phone".
+          - browser: webkit
+            tests: --project live --grep-invert "a lost phone"
     services:
       postgres:
         image: postgres:18-alpine
@@ -47,6 +56,7 @@ jobs:
         options: --health-cmd "pg_isready -U livelight" --health-interval 3s --health-retries 20
     env:
       LIVELIGHT_DB_PASSWORD: ci-only
+      LIVELIGHT_BROWSER: ${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -55,12 +65,12 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       - run: ./mvnw -B -q package -DskipTests
         working-directory: server
-      - run: npm ci && npx playwright install --with-deps chromium && npm run e2e
+      - run: npm ci && npx playwright install --with-deps ${{ matrix.browser }} && npm run e2e -- ${{ matrix.tests }}
         working-directory: web
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: browser-test-results
+          name: browser-test-results-${{ matrix.browser }}
           path: |
             web/test-results
             web/playwright-report

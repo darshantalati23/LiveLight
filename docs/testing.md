@@ -8,7 +8,7 @@
 | Server, unit only | `./mvnw test "-Dtest=BuzzRulesTest,TimerTest,DisplayNameTest,StandingsTest"` | Java 21 |
 | Browsers | `cd web && npx playwright install chromium && npm run e2e` | Java 21, the server jar, a database |
 
-GitHub Actions runs all of them on every push, with browsers in Chromium. It also starts `compose.yaml`, rehearses the hosted setup with HTTPS, a backup and a restore, and looks for known vulnerabilities in what ships (`npm audit`, and OSV-Scanner on the server jar).
+GitHub Actions runs all of them on every push, with Chromium, Firefox and WebKit. WebKit skips the demonstration and the lost-phone test, because Playwright cannot cut its sockets. It also starts `compose.yaml`, rehearses the hosted setup with HTTPS, a backup and a restore, and looks for known vulnerabilities in what ships (`npm audit`, and OSV-Scanner on the server jar).
 
 ## A database for the tests
 
