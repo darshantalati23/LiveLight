@@ -7,8 +7,11 @@ import java.net.http.WebSocketHandshakeException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import app.livelight.support.Browser;
 import app.livelight.support.Live;
@@ -16,6 +19,9 @@ import app.livelight.support.ServerTest;
 
 /** Who may do and see what. */
 class AccessTest extends ServerTest {
+
+    @Autowired
+    private TransactionTemplate transaction;
 
     // ---- Acting as someone else ----
 
@@ -96,6 +102,30 @@ class AccessTest extends ServerTest {
         String newKey = newLaptop.post("/rooms/" + game.code + "/recovery-key", "{}").body().path("recoveryKey").stringValue();
         assertThat(browser().post(path, Map.of("recoveryKey", game.recoveryKey)).code()).isEqualTo("BAD_RECOVERY_KEY");
         assertThat(browser().post(path, Map.of("recoveryKey", newKey)).status()).isEqualTo(204);
+    }
+
+    @Test
+    void aHostBeingReplacedCannotTakeTheNewKey() {
+        Game game = new Game();
+        var reply = transaction.execute(tx -> {
+            jdbc.sql("SELECT 1 FROM rooms WHERE code = ? FOR UPDATE").param(game.code).query(Integer.class).single();
+            jdbc.sql("UPDATE sessions SET revoked_at = now() WHERE room_id = (SELECT id FROM rooms WHERE code = ?)").param(game.code).update();
+            // Not committed yet, so the old host still passes the first check, then waits for the room.
+            var request = CompletableFuture.supplyAsync(() -> game.hostBrowser.post("/rooms/" + game.code + "/recovery-key", "{}"));
+            while (!request.isDone() && jdbc.sql("SELECT count(*) FROM pg_locks WHERE NOT granted").query(Long.class).single() == 0) Thread.onSpinWait();
+            return request;
+        });
+        assertThat(reply.join().status()).isEqualTo(401);
+    }
+
+    @Test
+    void aDeletedRoomLetsItsConnectionsGo() {
+        Game game = new Game();
+        Live asha = game.playing("Asha");
+        asha.first();
+        jdbc.sql("DELETE FROM rooms WHERE code = ?").param(game.code).update();
+        asha.drop();
+        assertThat(game.host.closeCode()).isEqualTo(4404);
     }
 
     @Test

@@ -55,7 +55,7 @@ After commit the publisher reads a fresh snapshot and puts it in each connection
 
 **Limit:** connections and presence are in this process's memory. If the process dies after a commit and before the broadcast, clients get the truth from the snapshot they receive on reconnecting.
 
-**Limit:** there are 10 database connections, and a request waits up to 5 seconds for one. Presses in one room queue on its lock, each holding a connection, so a very large burst can be told to try again. Tested with 50 players in one room, not with 500.
+**Limit:** there are 10 database connections. Commands for one room queue in memory, in order of arrival, before taking one, so a burst in one room uses a single connection and cannot stall the others. Tested with 50 players in one room, not with 500.
 
 ## Later
 

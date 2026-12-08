@@ -128,8 +128,7 @@ class RoomController {
     @PostMapping("/rooms/{code}/recovery-key")
     RecoveryKeyResponse replaceRecoveryKey(@PathVariable String code, HttpServletRequest request) {
         Room room = rooms.requireByCode(code);
-        sessions.require(request, room, Role.HOST);
-        return new RecoveryKeyResponse(service.replaceRecoveryKey(room));
+        return new RecoveryKeyResponse(service.replaceRecoveryKey(sessions.require(request, room, Role.HOST)));
     }
 
     /** The rooms whose host cookie this browser holds. */

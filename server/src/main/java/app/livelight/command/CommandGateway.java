@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,6 +55,14 @@ public class CommandGateway {
     private static final Set<String> SCENES = Set.of("auto", "welcome", "join", "lobby", "stage", "leaderboard",
             "intermission", "hidden", "podium", "completed");
 
+    /**
+     * Where commands for one room wait their turn, in order of arrival, before taking a
+     * database connection. Without it, ten players waiting for one room's row lock would
+     * hold every connection and stall all the other rooms. This only protects the pool:
+     * correctness comes from the row lock. Rooms share 256 queues by hash.
+     */
+    private final ReentrantLock[] queues = new ReentrantLock[256];
+
     private final JdbcClient jdbc;
     private final TransactionTemplate transaction;
     private final Clock clock;
@@ -78,11 +87,14 @@ public class CommandGateway {
         this.rounds = rounds;
         this.scores = scores;
         this.publisher = publisher;
+        for (int i = 0; i < queues.length; i++) queues[i] = new ReentrantLock(true);
     }
 
     public CommandResult execute(Session session, Command command) {
         Set<String> allowed = session.role() == Session.Role.HOST ? HOST_COMMANDS : PLAYER_COMMANDS;
         if (!allowed.contains(command.type())) return CommandResult.refused(RejectionCode.UNAUTHORIZED);
+        ReentrantLock queue = queues[Math.floorMod(session.roomId().hashCode(), queues.length)];
+        queue.lock();
         try {
             return transaction.execute(tx -> handle(tx, session, command));
         } catch (Rejection e) {
@@ -93,6 +105,8 @@ public class CommandGateway {
             log.error("Command {} failed", command.type(), e);
             publisher.publish(session.roomId());
             return CommandResult.refused(RejectionCode.SERVICE_UNAVAILABLE);
+        } finally {
+            queue.unlock();
         }
     }
 

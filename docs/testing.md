@@ -28,9 +28,9 @@ The browser tests start the real server jar (`./mvnw package -DskipTests` first)
 |---|---|
 | One winner from 50 simultaneous presses over real sockets, five rounds, with retries | `ArbitrationTest` |
 | The database refuses a second winner even without the room lock | `ArbitrationTest` |
-| Two judgements at once score once; rooms do not block each other; the last seat is sold once | `ArbitrationTest` |
+| Two judgements at once score once; a crowded room does not block another; the last seat is sold once | `ArbitrationTest` |
 | Early, late, stale, repeated and conflicting commands; corrections; practice; timers with the host away; failed writes; restart | `CompetitionTest` |
-| Impersonation, wrong and expired credentials, other rooms, approval, full, locked, hidden scores in HTTP and WebSocket payloads | `AccessTest` |
+| Impersonation, wrong and expired credentials, a host replaced mid-request, other rooms, approval, full, locked, hidden scores in HTTP and WebSocket payloads | `AccessTest` |
 | Reconnecting, resending, silent links, clock difference | `roomConnection.test.ts` |
 | A whole event in separate browsers, an offline phone, a killed server, recovery on another device | `e2e/live.spec.ts` |
 | No sideways scrolling at 360, 390, 768, 1024, 1366 and 1440 px | `e2e/live.spec.ts` |

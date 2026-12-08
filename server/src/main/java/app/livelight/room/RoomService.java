@@ -20,6 +20,7 @@ import app.livelight.live.RoomPublisher;
 import app.livelight.participant.DisplayName;
 import app.livelight.participant.ParticipantService;
 import app.livelight.session.Secrets;
+import app.livelight.session.Session;
 import app.livelight.session.Session.Role;
 import app.livelight.session.SessionService;
 import app.livelight.shared.Rejection;
@@ -115,9 +116,15 @@ class RoomService {
         return cookie;
     }
 
-    String replaceRecoveryKey(Room room) {
+    String replaceRecoveryKey(Session host) {
         String key = Secrets.recoveryKey();
-        jdbc.sql("UPDATE rooms SET recovery_key_hash = ? WHERE id = ?").param(passwords.encode(plain(key))).param(room.id()).update();
+        String hash = passwords.encode(plain(key));
+        transaction.executeWithoutResult(tx -> {
+            rooms.lock(host.roomId());
+            // Asked again under the lock: a host who was replaced a moment ago must not get the new key.
+            if (!sessions.stillValid(host)) throw new Rejection(RejectionCode.UNAUTHORIZED);
+            jdbc.sql("UPDATE rooms SET recovery_key_hash = ? WHERE id = ?").param(hash).param(host.roomId()).update();
+        });
         return key;
     }
 

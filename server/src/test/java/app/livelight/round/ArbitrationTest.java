@@ -107,8 +107,12 @@ class ArbitrationTest extends ServerTest {
     void aBusyRoomDoesNotHoldUpAnother() {
         Game busy = new Game(), other = new Game();
         Live asha = other.playing("Asha");
+        // More players than there are database connections.
+        List<Live> crowd = new ArrayList<>();
+        for (int i = 0; i < 15; i++) crowd.add(busy.playing("Player " + i));
         transaction.executeWithoutResult(tx -> {
             rooms.lock(rooms.requireByCode(busy.code).id());
+            for (Live player : crowd) player.sendAsync(UUID.randomUUID(), "buzz", null, Map.of());
             // `busy` cannot change until this block ends, yet `other` plays a whole round.
             other.start();
             String attempt = other.arm();

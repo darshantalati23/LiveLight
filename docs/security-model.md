@@ -45,5 +45,11 @@ Per address: 30 wrong passcodes and 10 wrong recovery keys a minute for each roo
 - A removed player can come back from another browser.
 - If the reply to a join is lost, the name is taken and the player must use another; the host can remove the ghost.
 - Anyone with the code can see the public view while spectators are on, even if the room has a passcode.
+- Joining, previews, snapshots and open sockets have no limit per address, because a hall full of phones often shares one. Someone determined can fill a room or slow the server down. Put a rate-limiting proxy in front before opening this to the internet.
+- Because a hall shares one address, one person there can use up the recovery attempts for a minute at a time.
+- A short passcode can be guessed from many addresses. It keeps out passers-by, not attackers.
+- While scores are hidden, everyone still sees whether each answer was right, as the room does. Someone keeping count can estimate the scores.
+- Names that only look alike, such as Cyrillic and Latin letters, count as different.
+- `LIVELIGHT_BEHIND_PROXY=true` is unsafe if the server's own port can be reached directly.
 - No platform administrator exists. The admin screens are demonstration-only.
 - No external security review has been done.

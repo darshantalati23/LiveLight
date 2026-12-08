@@ -23,6 +23,7 @@ import app.livelight.live.Views.Presence;
 import app.livelight.live.Views.Snapshot;
 import app.livelight.room.RoomEvents;
 import app.livelight.session.SessionService;
+import app.livelight.shared.Rejection;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -33,6 +34,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class RoomPublisher {
 
     static final CloseStatus UNAUTHORIZED = new CloseStatus(4401, "No valid session");
+    static final CloseStatus NO_SUCH_ROOM = new CloseStatus(4404, "No such room");
     private static final Logger log = LoggerFactory.getLogger(RoomPublisher.class);
     private static final long SILENCE_LIMIT_MS = 35_000;
 
@@ -146,6 +148,9 @@ public class RoomPublisher {
                     c.send(forPublic);
                 }
             }
+        } catch (Rejection e) {
+            // Deleted by retention while a screen was left open.
+            for (ClientConnection c : channel.connections) c.close(NO_SUCH_ROOM);
         } catch (RuntimeException e) {
             log.error("Could not publish room {}; trying again", roomId, e);
             publishLater(roomId, 1_000);

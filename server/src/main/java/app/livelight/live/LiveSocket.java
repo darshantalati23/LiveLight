@@ -124,7 +124,7 @@ class LiveSocket extends TextWebSocketHandler {
                 attributes.put(ACCESS, access.check(((ServletServerHttpRequest) request).getServletRequest(), path[path.length - 2], role));
             } catch (Rejection e) {
                 attributes.put(ACCESS, switch (e.code) {
-                    case NOT_FOUND -> new CloseStatus(4404, "No such room");
+                    case NOT_FOUND -> RoomPublisher.NO_SUCH_ROOM;
                     case SPECTATORS_OFF -> new CloseStatus(4403, "Spectating is off");
                     default -> RoomPublisher.UNAUTHORIZED;
                 });
