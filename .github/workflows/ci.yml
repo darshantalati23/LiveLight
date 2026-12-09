@@ -34,7 +34,8 @@ jobs:
         with: { distribution: temurin, java-version: 21, cache: maven }
       # The wrapper downloads Maven itself and gives up at the first refusal.
       - run: for wait in 10 30 60; do ./mvnw --version && exit 0; sleep $wait; done; ./mvnw --version
-      # Testcontainers starts a real PostgreSQL 18.
+      # Testcontainers starts a real PostgreSQL 18 and Redis 8. ClusterTest also starts three
+      # server processes on them, behind proxies it cuts to imitate outages.
       - run: ./mvnw -B verify
       # Known vulnerabilities in the libraries packed into the jar that ships.
       - run: docker run --rm -v "$PWD/target/livelight-server.jar:/jar/livelight-server.jar:ro" ghcr.io/google/osv-scanner:v2.7.1 scan source --x-plugins=java/archive /jar
@@ -60,6 +61,9 @@ jobs:
         env: { POSTGRES_DB: livelight, POSTGRES_USER: livelight, POSTGRES_PASSWORD: ci-only }
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U livelight" --health-interval 3s --health-retries 20
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
     env:
       LIVELIGHT_DB_PASSWORD: ci-only
       LIVELIGHT_BROWSER: ${{ matrix.browser }}
@@ -96,6 +100,40 @@ jobs:
           curl -sS -i --http1.1 --max-time 3 "http://localhost:8000/api/v1/rooms/$code/live?role=display" -H 'Origin: http://localhost:8000' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==' | grep -a '^HTTP/1.1 101'
       - if: failure()
         run: docker compose logs
+
+  # Three replicas behind nginx through Docker Compose, played in a browser while one
+  # replica is killed and Redis is paused. Then a short measurement, kept as an artifact.
+  cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: livelight-p4
+      SERVER_REPLICAS: 3
+      LIVELIGHT_DIAGNOSTICS: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: docker compose up --build --wait --wait-timeout 600
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: web
+      - run: LIVELIGHT_CLUSTER_URL=http://localhost:8000 npx playwright test
+        working-directory: web
+      - name: Preliminary measurements on this runner (not a benchmark)
+        run: |
+          set -o pipefail
+          docker compose up -d --wait --wait-timeout 300
+          QUESTIONS=5 RECOVERY=1 node bench/measure.mjs http://localhost:8000 | tee measurements.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cluster-results
+          path: |
+            measurements.json
+            web/test-results
+            web/playwright-report
+      - if: failure()
+        run: docker compose logs --tail 300
 
   # The hosted setup, rehearsed here with a certificate only this machine trusts.
   hosted:
