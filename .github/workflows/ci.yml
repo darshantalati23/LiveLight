@@ -4,6 +4,10 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer push to the same branch replaces a run still going. Runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   web:
@@ -25,6 +29,7 @@ jobs:
 
   server:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: server
@@ -36,7 +41,43 @@ jobs:
       - run: for wait in 10 30 60; do ./mvnw --version && exit 0; sleep $wait; done; ./mvnw --version
       # Testcontainers starts a real PostgreSQL 18 and Redis 8. ClusterTest also starts three
       # server processes on them, behind proxies it cuts to imitate outages.
-      - run: ./mvnw -B verify
+      - name: Test
+        id: verify
+        timeout-minutes: 25
+        run: |
+          set +e -o pipefail
+          # Should anything hang, every Java process's threads are written down before the step gives up.
+          (sleep 1200; mkdir -p target/hang; for p in $(pgrep java); do jcmd "$p" Thread.print > "target/hang/threads-$p.txt" 2>&1; done) &
+          watchdog=$!
+          ./mvnw -B verify 2>&1 | tee ../maven.log
+          status=$?
+          kill "$watchdog" 2>/dev/null
+          exit "$status"
+      # Logs need a GitHub account to read; the run's summary page does not.
+      - name: Explain a failure where anyone can read it
+        if: always() && steps.verify.outcome != 'success'
+        run: |
+          echo "::error::Last test class started: $(grep -o 'Running app[.a-zA-Z]*' ../maven.log | tail -1)"
+          {
+            echo '### Server tests'
+            echo '```'
+            grep -E 'Running app|Tests run:|FAIL|ERROR\]' ../maven.log | tail -40 | cut -c1-300
+            echo '```'
+            for f in target/hang/*.txt; do
+              [ -f "$f" ] || continue
+              echo "#### $(basename "$f"): $(sed -n 2p "$f" | cut -c1-100)"
+              echo '```'
+              grep -A40 -E '^"main"' "$f" | head -60
+              echo '```'
+            done
+            for f in target/cluster/*.log; do
+              [ -f "$f" ] || continue
+              echo "#### $(basename "$f")"
+              echo '```'
+              grep -E 'WARN|ERROR' "$f" | tail -12 | cut -c1-300
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
       # Known vulnerabilities in the libraries packed into the jar that ships.
       - run: docker run --rm -v "$PWD/target/livelight-server.jar:/jar/livelight-server.jar:ro" ghcr.io/google/osv-scanner:v2.7.1 scan source --x-plugins=java/archive /jar
       - uses: actions/upload-artifact@v4
@@ -46,6 +87,7 @@ jobs:
   e2e:
     needs: server
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -123,7 +165,7 @@ jobs:
         run: |
           set -o pipefail
           docker compose up -d --wait --wait-timeout 300
-          QUESTIONS=5 RECOVERY=1 node bench/measure.mjs http://localhost:8000 | tee measurements.json
+          QUESTIONS=5 RECOVERY=1 timeout 600 node bench/measure.mjs http://localhost:8000 | tee measurements.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
