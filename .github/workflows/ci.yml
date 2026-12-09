@@ -53,31 +53,12 @@ jobs:
           status=$?
           kill "$watchdog" 2>/dev/null
           exit "$status"
-      # Logs need a GitHub account to read; the run's summary page does not.
+      # Logs need a GitHub account to read; annotations on the run's page do not.
       - name: Explain a failure where anyone can read it
         if: always() && steps.verify.outcome != 'success'
         run: |
           echo "::error::Last test class started: $(grep -o 'Running app[.a-zA-Z]*' ../maven.log | tail -1)"
-          {
-            echo '### Server tests'
-            echo '```'
-            grep -E 'Running app|Tests run:|FAIL|ERROR\]' ../maven.log | tail -40 | cut -c1-300
-            echo '```'
-            for f in target/hang/*.txt; do
-              [ -f "$f" ] || continue
-              echo "#### $(basename "$f"): $(sed -n 2p "$f" | cut -c1-100)"
-              echo '```'
-              grep -A40 -E '^"main"' "$f" | head -60
-              echo '```'
-            done
-            for f in target/cluster/*.log; do
-              [ -f "$f" ] || continue
-              echo "#### $(basename "$f")"
-              echo '```'
-              grep -E 'WARN|ERROR' "$f" | tail -12 | cut -c1-300
-              echo '```'
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
+          python3 ../.github/report-failures.py target
       # Known vulnerabilities in the libraries packed into the jar that ships.
       - run: docker run --rm -v "$PWD/target/livelight-server.jar:/jar/livelight-server.jar:ro" ghcr.io/google/osv-scanner:v2.7.1 scan source --x-plugins=java/archive /jar
       - uses: actions/upload-artifact@v4
