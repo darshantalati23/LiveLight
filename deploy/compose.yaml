@@ -44,6 +44,11 @@ services:
     mem_limit: 2g
     networks: [default, data]
 
+  # On the private network only, like the database.
+  redis:
+    <<: *hosted
+    networks: [data]
+
   db:
     <<: *hosted
     environment:

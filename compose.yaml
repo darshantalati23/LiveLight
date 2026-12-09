@@ -1,4 +1,5 @@
 # The whole application on one machine: docker compose up --build --wait
+# Three server replicas instead of one: set SERVER_REPLICAS=3 first. See docs/deployment.md.
 # Every value has a local-only default. Copy .env.example to .env to change them.
 services:
   db:
@@ -18,11 +19,31 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # Notices between replicas, presence and shared limits. Nothing in it needs keeping:
+  # after a restart the replicas rebuild it, so it saves nothing to disk.
+  redis:
+    image: redis:8-alpine
+    command: redis-server --save "" --appendonly no --maxmemory 128mb --maxmemory-policy volatile-lru
+    healthcheck:
+      test: redis-cli ping
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
   server:
     build: server
+    deploy:
+      # Identical replicas behind nginx. No sticky sessions: any of them can serve anyone.
+      replicas: ${SERVER_REPLICAS:-1}
     environment:
       LIVELIGHT_DB_URL: jdbc:postgresql://db:5432/livelight
       LIVELIGHT_DB_PASSWORD: ${DB_PASSWORD:-local-only}
+      # Each replica's share of PostgreSQL's 100 connections. See docs/adr/0030.
+      LIVELIGHT_DB_POOL: ${LIVELIGHT_DB_POOL:-10}
+      LIVELIGHT_REDIS_URL: redis://redis:6379
+      LIVELIGHT_REPLICAS: ${SERVER_REPLICAS:-1}
+      # Tests only: names the replica in live messages.
+      LIVELIGHT_DIAGNOSTICS: ${LIVELIGHT_DIAGNOSTICS:-false}
       LIVELIGHT_SECURE_COOKIES: ${LIVELIGHT_SECURE_COOKIES:-false}
       LIVELIGHT_ALLOWED_ORIGINS: ${LIVELIGHT_ALLOWED_ORIGINS:-}
       # Open on your own machine. Hosted staging starts with invitations only.
@@ -34,6 +55,8 @@ services:
       LIVELIGHT_BEHIND_PROXY: "true"
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: wget -qO- http://127.0.0.1:8080/actuator/health
