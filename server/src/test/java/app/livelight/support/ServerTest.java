@@ -1,7 +1,5 @@
 package app.livelight.support;
 
-import java.sql.DriverManager;
-import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -16,8 +14,6 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import app.livelight.support.Live.Ack;
 
@@ -34,47 +30,8 @@ public abstract class ServerTest {
     protected static final String SETUP_CODE = "a-setup-code-only-for-tests";
     protected static final String PASSWORD = "correct horse battery";
 
-    protected record Db(String url, String user, String password) {
-    }
-
-    protected static final Db DB = database();
-
-    private static Db database() {
-        String url = System.getenv("LIVELIGHT_TEST_DB_URL");
-        if (url != null) {
-            Db db = new Db(url, System.getenv().getOrDefault("LIVELIGHT_TEST_DB_USER", "livelight"),
-                    System.getenv().getOrDefault("LIVELIGHT_TEST_DB_PASSWORD", ""));
-            // Rooms left by earlier runs would add up to the platform's limit of running events.
-            try (var connection = DriverManager.getConnection(db.url(), db.user(), db.password()); var statement = connection.createStatement()) {
-                statement.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
-            } catch (SQLException e) {
-                throw new IllegalStateException("Cannot empty the test database", e);
-            }
-            return db;
-        }
-        var container = new PostgreSQLContainer("postgres:18-alpine");
-        container.start();
-        return new Db(container.getJdbcUrl(), container.getUsername(), container.getPassword());
-    }
-
-    /** Redis for notices, presence and limits: LIVELIGHT_TEST_REDIS_URL if set, otherwise a throwaway container. Emptied first. */
-    protected static final String REDIS = redis();
-
-    private static String redis() {
-        String url = System.getenv("LIVELIGHT_TEST_REDIS_URL");
-        if (url == null) {
-            var container = new GenericContainer<>("redis:8-alpine").withExposedPorts(6379);
-            container.start();
-            url = "redis://" + container.getHost() + ":" + container.getMappedPort(6379);
-        }
-        var client = io.lettuce.core.RedisClient.create(url);
-        try (var connection = client.connect()) {
-            connection.sync().flushall();
-        } finally {
-            client.shutdown();
-        }
-        return url;
-    }
+    protected static final Infrastructure.Db DB = Infrastructure.DB;
+    protected static final String REDIS = Infrastructure.REDIS;
 
     @DynamicPropertySource
     static void useDatabase(DynamicPropertyRegistry registry) {

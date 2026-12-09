@@ -27,6 +27,7 @@ public class Live implements WebSocket.Listener {
     private final Map<String, CompletableFuture<Ack>> acks = new ConcurrentHashMap<>();
     private final CompletableFuture<Integer> closed = new CompletableFuture<>();
     private JsonNode snapshot;
+    private JsonNode lastEvent;
     private long snapshotVersion;
     private String problem;
 
@@ -86,6 +87,44 @@ public class Live implements WebSocket.Listener {
         return snapshot;
     }
 
+    /** Like until(), with a longer wait for what crosses replicas, restarts or outages. */
+    public synchronized JsonNode within(int seconds, Predicate<JsonNode> condition) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        while (snapshot == null || !condition.test(snapshot)) {
+            long left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (left <= 0) throw new AssertionError("Not true within " + seconds + " s. Last snapshot: " + snapshot);
+            try {
+                wait(left);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return snapshot;
+    }
+
+    /** The whole last event, envelope included. */
+    public synchronized JsonNode lastEvent() {
+        return lastEvent;
+    }
+
+    /** How many snapshots arrived carrying this room version. Duplicates from Redis must not show here. */
+    public long eventsAt(long version) {
+        return raw.stream().map(Browser.JSON::readTree)
+                .filter(m -> m.path("kind").asString("").equals("event") && m.path("version").longValue() == version).count();
+    }
+
+    public long version() {
+        return snapshotVersion;
+    }
+
+    public int closeCodeWithin(int seconds) {
+        return closed.orTimeout(seconds, TimeUnit.SECONDS).join();
+    }
+
+    public boolean isClosed() {
+        return closed.isDone();
+    }
+
     public JsonNode first() {
         return until(s -> true);
     }
@@ -129,6 +168,7 @@ public class Live implements WebSocket.Listener {
                         message.path("status").asString("").equals("accepted"), message.path("code").asString(""),
                         message.path("duplicate").booleanValue(), message.path("roomVersion").longValue()));
                 case "event" -> {
+                    lastEvent = message;
                     snapshot = message.path("payload");
                     snapshotVersion = message.path("version").longValue();
                 }
