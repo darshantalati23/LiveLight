@@ -251,7 +251,8 @@ public class Bus {
                                 notices.start();
                                 return;
                             } catch (RuntimeException e) {
-                                log.warn("Cannot subscribe to Redis yet ({}); serving without live notices from other replicas", e.toString());
+                                log.warn("Cannot subscribe to Redis yet ({}); serving without live notices from other replicas",
+                                        org.springframework.core.NestedExceptionUtils.getMostSpecificCause(e).toString());
                                 try {
                                     Thread.sleep(2_000);
                                 } catch (InterruptedException stop) {

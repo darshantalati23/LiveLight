@@ -224,7 +224,7 @@ class CompetitionTest extends ServerTest {
         ok(asha.send(pressId, "buzz", attempt, Map.of()));
 
         // A second application on the same database knows only what was committed.
-        try (var restarted = new SpringApplicationBuilder(LiveLightApplication.class).run("--server.port=0",
+        try (var restarted = new SpringApplicationBuilder(LiveLightApplication.class).run("--server.port=0", "--spring.data.redis.url=" + REDIS,
                 "--spring.datasource.url=" + DB.url(), "--spring.datasource.username=" + DB.user(), "--spring.datasource.password=" + DB.password())) {
             int newPort = restarted.getBean(Environment.class).getRequiredProperty("local.server.port", Integer.class);
             Live hostAgain = game.hostBrowser.movedTo(newPort).live(game.code, "host");
