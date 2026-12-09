@@ -60,6 +60,11 @@ export interface ConnectionState {
   me: string | null
   /** Set when there is no point in retrying. */
   refused: 'UNAUTHORIZED' | 'NOT_FOUND' | 'EXPIRED' | 'SPECTATORS_OFF' | null
+  /**
+   * The server handling this screen cannot hear the other servers. Everything sent is
+   * still decided and saved; changes made through another server may arrive a second late.
+   */
+  degraded?: boolean
 }
 
 export interface RoomConnection {

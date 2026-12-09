@@ -4,7 +4,8 @@ import { Buzzer } from './Buzzer'
 import type { ParticipantView } from './participantView'
 import './play.css'
 
-export function ParticipantScreen({ view, onBuzz, onMore, banner, action }: { view: ParticipantView; onBuzz?: () => void; onMore?: () => void; banner?: ReactNode; action?: ReactNode }) {
+/** `slow`: live updates may lag (ConnectionState.degraded). Presses still count; only the screen may be late. */
+export function ParticipantScreen({ view, slow, onBuzz, onMore, banner, action }: { view: ParticipantView; slow?: boolean; onBuzz?: () => void; onMore?: () => void; banner?: ReactNode; action?: ReactNode }) {
   return (
     <div className="phone on-desk" data-face={view.face}>
       <SignalBar tone={view.tone} progress={view.progress} segments={16} />
@@ -16,8 +17,8 @@ export function ParticipantScreen({ view, onBuzz, onMore, banner, action }: { vi
             {view.team && <span> · {view.team}</span>}
           </p>
         </div>
-        <Status tone={view.link === 'online' ? 'ok' : view.link === 'recovering' ? 'warn' : 'bad'}>
-          {view.link === 'online' ? 'Connected' : view.link === 'recovering' ? 'Reconnecting' : 'Offline'}
+        <Status tone={view.link === 'online' ? (slow ? 'warn' : 'ok') : view.link === 'recovering' ? 'warn' : 'bad'}>
+          {view.link === 'online' ? (slow ? 'Slow updates' : 'Connected') : view.link === 'recovering' ? 'Reconnecting' : 'Offline'}
         </Status>
       </header>
 

@@ -28,6 +28,8 @@ class LimitsTest extends ServerTest {
     private ApplicationContext context;
     @Autowired
     private AttemptLimiter limiter;
+    @Autowired
+    private org.springframework.data.redis.core.StringRedisTemplate redis;
 
     /** 120 phones behind one address look the room up, join and connect at the same moment. */
     @Test
@@ -53,37 +55,74 @@ class LimitsTest extends ServerTest {
     }
 
     @Test
-    void tryingRandomCodesIsCutOffWithoutHidingRealRooms() {
+    void tryingRandomCodesIsCutOffWithoutHidingRealRooms() throws Exception {
         Game game = new Game();
         Browser scanner = browser();
         Browser.Response last = null;
-        for (int i = 0; i < 301; i++) last = scanner.get("/rooms/00000");
+        // Counted per minute: stopped, the clock cannot split the tries over two.
+        try (var sameMinute = clock.freeze()) {
+            for (int i = 0; i < 301; i++) last = scanner.get("/rooms/00000");
+        }
         assertThat(last.status()).isEqualTo(429);
         assertThat(browser().get("/rooms/" + game.code).status()).isEqualTo(200);
         assertThat(admin().get("/admin/limits").text()).contains("unknown room code").doesNotContain(scanner.address);
     }
 
     @Test
-    void aRoomRefusesAFloodOfWrongPasscodesFromManyAddresses() {
+    void aRoomRefusesAFloodOfWrongPasscodesFromManyAddresses() throws Exception {
         Game game = new Game(Map.of("passcode", "tiger"));
-        // 300 bcrypt comparisons would only slow the test down, so they are counted directly.
-        for (int i = 0; i < 300; i++) limiter.begin("passcode, one room", game.code, 300);
-        Browser.Response refused = browser().post("/rooms/" + game.code + "/participants", Map.of("name", "Asha", "passcode", "wrong"));
-        assertThat(refused.status()).isEqualTo(429);
+        try (var sameMinute = clock.freeze()) {
+            // 300 bcrypt comparisons would only slow the test down, so they are counted directly.
+            for (int i = 0; i < 300; i++) limiter.begin("passcode, one room", game.code, 300);
+            Browser.Response refused = browser().post("/rooms/" + game.code + "/participants", Map.of("name", "Asha", "passcode", "wrong"));
+            assertThat(refused.status()).isEqualTo(429);
+        }
     }
 
     @Test
     void countersCannotFillTheMemory() {
         Map<?, ?> counts = (Map<?, ?>) ReflectionTestUtils.getField(limiter, "counts");
+        // The current minute: older ones are forgotten in the background.
+        long minute = clock.millis() / 60_000;
         try {
-            for (int i = 0; i < 110_000; i++) limiter.begin("flood", "address " + i, Integer.MAX_VALUE);
+            for (int i = 0; i < 110_000; i++) ReflectionTestUtils.invokeMethod(limiter, "beginLocally", minute, "flood", "address " + i, Integer.MAX_VALUE);
             assertThat(counts.size()).isLessThanOrEqualTo(100_100);
             // A full table must not switch the limits off for somebody new.
-            for (int i = 0; i < 10; i++) limiter.begin("guess", "newcomer " + i, 10);
-            assertThatThrownBy(() -> limiter.begin("guess", "another newcomer", 10)).isInstanceOf(Rejection.class);
+            // This is the count each replica keeps while Redis is unreachable.
+            for (int i = 0; i < 10; i++) ReflectionTestUtils.invokeMethod(limiter, "beginLocally", minute, "guess", "newcomer " + i, 10);
+            assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(limiter, "beginLocally", minute, "guess", "another newcomer", 10)).isInstanceOf(Rejection.class);
         } finally {
             counts.clear();
         }
+    }
+
+    @Test
+    void onlyWrongPasscodesCountAgainstAnAddress() throws Exception {
+        try (var sameMinute = clock.freeze()) {
+            // 150 right passcodes typed at the same moment: none is refused, because none was wrong.
+            List<AttemptLimiter.Mistakes> tries = new ArrayList<>();
+            for (int i = 0; i < 150; i++) tries.add(limiter.mistakes("mistakes-check", "one hall", 100));
+            // 100 wrong ones, and the next try is refused.
+            for (int i = 0; i < 100; i++) tries.get(i).wrong();
+            assertThatThrownBy(() -> limiter.mistakes("mistakes-check", "one hall", 100)).isInstanceOf(Rejection.class);
+        }
+    }
+
+    @Test
+    void aRefundAfterTheCountRanOutLeavesNothingBehind() {
+        AttemptLimiter.Try attempt = limiter.begin("refund-check", "someone", 10);
+        // The count's two minutes passed, or Redis restarted, before the try turned out to be legitimate.
+        redis.delete(redis.keys("livelight:limit:*:refund-check:*"));
+        attempt.succeeded();
+        // A plain DECR would have left a count of -1 that never expires.
+        assertThat(redis.keys("livelight:limit:*:refund-check:*")).isEmpty();
+    }
+
+    @Test
+    void whileRedisIsAwayTheReplicasTogetherAllowNoMoreThanTheLimit() {
+        assertThat((Integer) ReflectionTestUtils.invokeMethod(AttemptLimiter.class, "share", 10, 3)).isEqualTo(3);
+        assertThat((Integer) ReflectionTestUtils.invokeMethod(AttemptLimiter.class, "share", 10, 1)).isEqualTo(10);
+        assertThat((Integer) ReflectionTestUtils.invokeMethod(AttemptLimiter.class, "share", 2, 3)).isEqualTo(1);
     }
 
     @Test
@@ -143,6 +182,8 @@ class LimitsTest extends ServerTest {
         jdbc.sql("UPDATE rooms SET expires_at = now() - interval '1 day' WHERE code = ?").param(old.code).update();
         jdbc.sql("INSERT INTO account_codes VALUES ('expired', null, now() - interval '1 day'), ('valid', null, now() + interval '3650 days') ON CONFLICT DO NOTHING").update();
         jdbc.sql("INSERT INTO audit_log (at, actor, action) VALUES (now() - interval '9999 days', 'x', 'ancient')").update();
+        // Whichever replica claimed the hourly clean-up already did it; this one may go now.
+        jdbc.sql("UPDATE jobs SET next_run_at = '-infinity'").update();
         ReflectionTestUtils.invokeMethod(context.getBean("roomService"), "deleteExpired");
         assertThat(jdbc.sql("SELECT code FROM rooms WHERE code IN (?, ?)").param(old.code).param(fresh.code).query(String.class).list()).containsExactly(fresh.code);
         assertThat(jdbc.sql("SELECT code_hash FROM account_codes WHERE code_hash IN ('expired', 'valid')").query(String.class).list()).containsExactly("valid");

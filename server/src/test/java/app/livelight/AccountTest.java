@@ -45,12 +45,15 @@ class AccountTest extends ServerTest {
     }
 
     @Test
-    void wrongPasswordsLookLikeUnknownAccountsAndAreLimited() {
+    void wrongPasswordsLookLikeUnknownAccountsAndAreLimited() throws Exception {
         String email = emailOf(organiser("Priya"));
         Browser guesser = browser();
         assertThat(signIn(guesser, email, "not the password").text()).isEqualTo(signIn(guesser, email(), "not the password").text());
         Browser.Response last = null;
-        for (int i = 0; i < 11; i++) last = signIn(guesser, email, "guess number " + i);
+        // Counted per minute: stopped, the clock cannot split the guesses over two.
+        try (var sameMinute = clock.freeze()) {
+            for (int i = 0; i < 11; i++) last = signIn(guesser, email, "guess number " + i);
+        }
         assertThat(last.status()).isEqualTo(429);
         // The owner, somewhere else, is not locked out.
         assertThat(signIn(browser(), email, PASSWORD).status()).isEqualTo(204);
@@ -114,7 +117,7 @@ class AccountTest extends ServerTest {
         Browser tablet = browser();
         signIn(tablet, emailOf(laptop), PASSWORD);
         assertThat(tablet.get("/account/rooms?q=owned&status=lobby").body().path("total").intValue()).isEqualTo(1);
-        try (var restarted = new SpringApplicationBuilder(LiveLightApplication.class).run("--server.port=0",
+        try (var restarted = new SpringApplicationBuilder(LiveLightApplication.class).run("--server.port=0", "--spring.data.redis.url=" + REDIS,
                 "--spring.datasource.url=" + DB.url(), "--spring.datasource.username=" + DB.user(), "--spring.datasource.password=" + DB.password())) {
             Browser again = tablet.movedTo(restarted.getBean(Environment.class).getRequiredProperty("local.server.port", Integer.class));
             assertThat(again.post("/account/rooms/" + game.code + "/host-session", "{}").status()).isEqualTo(204);

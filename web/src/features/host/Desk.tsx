@@ -19,6 +19,7 @@ import type { Buzz, JudgeResult, Room } from '../../domain/types'
 import { isDemo } from '../../services/mode'
 import { useNow } from '../../services/hooks'
 import { useHost } from './context'
+import { SlowNotice } from './panels'
 
 export function deskState(room: Room): { tone: Tone; title: string; note: string } {
   const stage = activeStage(room)
@@ -321,7 +322,7 @@ function useShortcuts() {
 }
 
 export function Desk({ onFinish, onStageEnd }: { onFinish: () => void; onStageEnd: () => void }) {
-  const { room, link, busy } = useHost()
+  const { room, link, degraded, busy } = useHost()
   const now = useNow(!!room.timer?.endsAt)
   const state = deskState(room)
   useShortcuts()
@@ -330,6 +331,7 @@ export function Desk({ onFinish, onStageEnd }: { onFinish: () => void; onStageEn
     <section className="desk" aria-label="Competition desk">
       <SignalBar tone={state.tone} progress={room.timer ? timerRemaining(room, now) / room.timer.totalMs : 1} segments={36} height={18} />
       {room.round.practice && <p className="desk__practice">Practice round. Nothing is scored.</p>}
+      {link === 'online' && degraded && <SlowNotice />}
       {link !== 'online' && (
         <Notice tone="stop" role="alert" title={link === 'offline' ? 'Host connection lost' : 'Recovering room state…'}>
           {link === 'offline' ? 'Controls are paused. The room keeps its state and players see that you are away.' : 'Fetching what changed while you were away.'}

@@ -47,6 +47,17 @@ erDiagram
 
 `audit_log` has no foreign keys, so it outlives the rooms and accounts it mentions.
 
+[V4](../server/src/main/resources/db/migration/V4__replicas.sql) adds two tables for running several replicas, and changes nothing that exists.
+
+| Table | Holds | Kept |
+|---|---|---|
+| `outbox` | "Room R is at version V" notes, written in the change's transaction, sent to Redis by a relay ([ADR 22](adr/0022-transactional-outbox.md)) | Until sent; at most a day if Redis never comes back |
+| `jobs` | When each background job may next run, so one replica at a time runs it ([ADR 28](adr/0028-database-time-and-background-jobs.md)) | One row per job |
+
+`outbox` has no foreign key to `rooms`: a note about a deleted room must still go out. `outbox (available_at, id)` serves the relay's `FOR UPDATE SKIP LOCKED` claim.
+
+Replicas started together on an empty or older database migrate once: Flyway holds a PostgreSQL advisory lock while it migrates, and a replica answers its health check only afterwards. A rolled-back image does not undo a migration; restore the backup taken before the update.
+
 ## Constraints that carry the rules
 
 | Constraint | Why |
@@ -75,4 +86,4 @@ Foreign keys used when building a snapshot are indexed by `room_id`. `rooms (tim
 
 ## Retention
 
-Every change moves `expires_at` to `retention_days` ahead: 30 for guest rooms and 180 for owned ones, unless the administrator changed it before the room was made or claimed. An hourly job deletes expired rooms with everything in them, expired sessions and codes, command results older than a day and audit entries older than a year.
+Every change moves `expires_at` to `retention_days` ahead: 30 for guest rooms and 180 for owned ones, unless the administrator changed it before the room was made or claimed. An hourly job, claimed by one replica at a time, deletes expired rooms with everything in them, expired sessions and codes, command results older than a day and audit entries older than a year.

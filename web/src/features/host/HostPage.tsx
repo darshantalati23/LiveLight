@@ -18,7 +18,7 @@ const HOST: Actor = { kind: 'host', id: 'host', name: 'Host' }
 
 /** @param invited the demonstration's co-host. The real server says who a co-host is in `room.you` */
 export function HostRoom({ code, actor, organizer: invited, role = 'host' }: { code: string; actor: Actor; organizer?: Organizer; role?: 'host' | 'cohost' }) {
-  const { room, link, refused, send: transmit } = useConnection(code, role, invited?.token)
+  const { room, link, degraded, refused, send: transmit } = useConnection(code, role, invited?.token)
   const organizer = invited ?? room?.you
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -59,11 +59,12 @@ export function HostRoom({ code, actor, organizer: invited, role = 'host' }: { c
         isHost,
         organizer,
         link,
+        degraded,
         busy,
         send,
         can: (p: Permission) => isHost || !!organizer?.permissions.includes(p),
       },
-    [room, actor, isHost, link, busy, send, organizer],
+    [room, actor, isHost, link, degraded, busy, send, organizer],
   )
 
   if (refused === 'UNAUTHORIZED' && role === 'cohost')

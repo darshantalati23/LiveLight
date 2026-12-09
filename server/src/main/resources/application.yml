@@ -6,11 +6,18 @@ spring:
     username: ${LIVELIGHT_DB_USER:livelight}
     password: ${LIVELIGHT_DB_PASSWORD:}
     hikari:
-      maximum-pool-size: 10
+      # Per replica. Three replicas use three times as many: see docs/adr/0030.
+      maximum-pool-size: ${LIVELIGHT_DB_POOL:10}
       connection-timeout: 5000
       data-source-properties:
         # A query that hangs must not keep its connection for ever.
         socketTimeout: 30
+  data:
+    redis:
+      url: ${LIVELIGHT_REDIS_URL:redis://localhost:6379}
+      # Short, so a stalled Redis slows a request by at most this much before the fallback.
+      timeout: 1s
+      connect-timeout: 1s
   threads:
     virtual:
       enabled: true
@@ -25,8 +32,16 @@ server:
 management:
   endpoints:
     web:
+      # Reached only inside the Docker network: nginx forwards /api/ and /healthz, nothing else.
       exposure:
-        include: health
+        include: health, metrics
+  health:
+    # Redis being down degrades live updates but loses nothing, so the replica stays in service.
+    redis:
+      enabled: false
+logging:
+  pattern:
+    level: "%5p [${livelight.instance}]"
 livelight:
   # Turn off only for plain-HTTP use on a local network.
   secure-cookies: ${LIVELIGHT_SECURE_COOKIES:true}
@@ -40,3 +55,9 @@ livelight:
   # At least 20 random characters. Creates the first administrator, then does nothing.
   admin-setup-code: ${LIVELIGHT_ADMIN_SETUP_CODE:}
   version: ${LIVELIGHT_VERSION:development}
+  # Names this replica in logs, metrics and the console. Docker sets HOSTNAME to the container id.
+  instance: ${LIVELIGHT_INSTANCE:${HOSTNAME:local}}
+  # How many replicas share the work. Limits fall back to their share of the total when Redis is down.
+  replicas: ${LIVELIGHT_REPLICAS:1}
+  # Adds the replica's name to live messages, for tests that check where clients connected.
+  diagnostics: ${LIVELIGHT_DIAGNOSTICS:false}

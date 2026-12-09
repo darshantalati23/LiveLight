@@ -170,10 +170,13 @@ public class AccountService {
     }
 
     ResponseCookie signOut(AccountSession session) {
-        List<UUID> rooms = jdbc.sql("SELECT DISTINCT room_id FROM sessions WHERE account_session_id = ?").param(session.id()).query(UUID.class).list();
-        // The room sessions this sign-in opened go with it, by foreign key.
-        jdbc.sql("DELETE FROM account_sessions WHERE id = ?").param(session.id()).update();
-        rooms.forEach(publisher::disconnectRevoked);
+        transaction.executeWithoutResult(tx -> {
+            // Every replica with a socket in these rooms checks it again once this commits.
+            jdbc.sql("SELECT DISTINCT room_id FROM sessions WHERE account_session_id = ?").param(session.id()).query(UUID.class).list()
+                    .forEach(publisher::accessChangedAfterCommit);
+            // The room sessions this sign-in opened go with it, by foreign key.
+            jdbc.sql("DELETE FROM account_sessions WHERE id = ?").param(session.id()).update();
+        });
         return noCookie();
     }
 
@@ -204,16 +207,14 @@ public class AccountService {
 
     /** Ends every sign-in, and with it every room session those sign-ins opened. */
     private ResponseCookie replacePassword(UUID accountId, String name, String hash, String resetCode) {
-        List<UUID> rooms = openRooms(accountId);
-        ResponseCookie cookie = transaction.execute(tx -> {
+        return transaction.execute(tx -> {
+            openRooms(accountId).forEach(publisher::accessChangedAfterCommit);
             jdbc.sql("UPDATE accounts SET password_hash = ? WHERE id = ?").param(hash).param(accountId).update();
             if (resetCode != null) useCode(resetCode, accountId);
             jdbc.sql("DELETE FROM account_sessions WHERE account_id = ?").param(accountId).update();
             audit.record(accountId, name, resetCode == null ? "account.password_changed" : "account.password_reset", null, "");
             return issue(accountId);
         });
-        rooms.forEach(publisher::disconnectRevoked);
-        return cookie;
     }
 
     /** Deletes the account, its events and its templates. */
@@ -229,9 +230,10 @@ public class AccountService {
                 throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "Finish your live events before deleting the account");
             jdbc.sql("DELETE FROM accounts WHERE id = ?").param(session.accountId()).update();
             audit.record(session.accountId(), "Deleted account", "account.deleted", null, owned.size() + " events deleted");
+            // Their screens, on any replica, find the rooms gone.
+            owned.forEach(publisher::accessChangedAfterCommit);
             return owned;
         });
-        rooms.forEach(publisher::publish);
         return noCookie();
     }
 
@@ -256,13 +258,12 @@ public class AccountService {
     public void setDisabled(AccountSession admin, String email, boolean disabled) {
         Login account = requireEmail(email);
         if (account.id().equals(admin.accountId())) throw new Rejection(RejectionCode.NOT_ALLOWED_NOW, "You can’t disable your own account");
-        List<UUID> rooms = openRooms(account.id());
         transaction.executeWithoutResult(tx -> {
+            if (disabled) openRooms(account.id()).forEach(publisher::accessChangedAfterCommit);
             jdbc.sql("UPDATE accounts SET disabled = ? WHERE id = ?").param(disabled).param(account.id()).update();
             if (disabled) jdbc.sql("DELETE FROM account_sessions WHERE account_id = ?").param(account.id()).update();
             audit.record(admin.accountId(), admin.name(), disabled ? "account.disabled" : "account.enabled", null, account.name());
         });
-        rooms.forEach(publisher::disconnectRevoked);
     }
 
     // ---- Helpers ----

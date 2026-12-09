@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.zaxxer.hikari.HikariDataSource;
 
 import app.livelight.account.AccountService;
+import app.livelight.cluster.Bus;
 import app.livelight.account.AccountSession;
 import app.livelight.live.RoomPublisher;
 import app.livelight.session.AttemptLimiter;
@@ -57,10 +58,15 @@ class AdminController {
 
     /** Only numbers this process has measured itself. */
     record Health(String version, long uptimeMs, long databaseMs, int databaseActive, int databaseWaiting, int databaseMax,
-                  int openConnections, long memoryUsedMb, long memoryMaxMb) {
+                  int openConnections, long memoryUsedMb, long memoryMaxMb, String instance) {
     }
 
-    record Overview(Map<String, Integer> rooms, Health health) {
+    /**
+     * @param replicas   every replica heard from in the last 15 seconds, each with its own count of sockets.
+     *                   Their sum is an estimate: each count is up to two seconds old
+     * @param redisWorks whether this replica hears Redis. If not, `replicas` lists only itself
+     */
+    record Overview(Map<String, Integer> rooms, Health health, List<Bus.Peer> replicas, boolean redisWorks) {
     }
 
     record SuspensionRequest(boolean suspended, @NotBlank @Size(max = 200) String reason) {
@@ -89,10 +95,12 @@ class AdminController {
     private final AttemptLimiter limiter;
     private final RoomPublisher publisher;
     private final HikariDataSource pool;
+    private final Bus bus;
     private final Settings settings;
 
     AdminController(JdbcClient jdbc, Clock clock, AccountService accounts, AdminRooms adminRooms, PlatformSettings platform, AuditLog audit,
-                    AttemptLimiter limiter, RoomPublisher publisher, HikariDataSource pool, Settings settings) {
+                    AttemptLimiter limiter, RoomPublisher publisher, HikariDataSource pool, Settings settings, Bus bus) {
+        this.bus = bus;
         this.jdbc = jdbc;
         this.clock = clock;
         this.accounts = accounts;
@@ -118,7 +126,7 @@ class AdminController {
         Runtime memory = Runtime.getRuntime();
         return new Overview(counts, new Health(settings.version(), ManagementFactory.getRuntimeMXBean().getUptime(), databaseMs,
                 bean.getActiveConnections(), bean.getThreadsAwaitingConnection(), pool.getMaximumPoolSize(), publisher.openConnections(),
-                (memory.totalMemory() - memory.freeMemory()) >> 20, memory.maxMemory() >> 20));
+                (memory.totalMemory() - memory.freeMemory()) >> 20, memory.maxMemory() >> 20, settings.instance()), bus.replicas(), bus.healthy());
     }
 
     @GetMapping("/rooms")

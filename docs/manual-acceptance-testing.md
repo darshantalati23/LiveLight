@@ -246,6 +246,16 @@ The winner is whoever the server hears first, so a slower network is a real disa
 | X59 | Administrator exists | Anyone | Use the setup code again | Refused | | ☐ |
 | X60 | A backup file | Admin | Restore it on staging | Events return. The site is healthy | | ☐ |
 
+### 29. Several replicas (local, optional)
+
+Start three replicas as in [deployment](deployment.md#one-replica-or-three), in a practice project.
+
+| ID | Before | Who | Do | Expect | Actual | Pass / fail |
+|---|---|---|---|---|---|---|
+| X61 | Three replicas, event live | Admin | Open the console overview | Three replicas listed, each with its count | | ☐ |
+| X62 | Several phones joined | Host, phones | `docker kill` one server container | Some screens reconnect within seconds, as the same people. The event carries on | | ☐ |
+| X63 | Event live | Everyone | `docker pause` the Redis container, play a question, unpause | "Updates may lag" while paused; play continues; the note clears | | ☐ |
+
 ## Reporting a problem
 
 Write down the test ID, room code, time, device and browser, what you saw, and a screenshot. Leave out recovery keys, invitation links and passwords.

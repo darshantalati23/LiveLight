@@ -66,7 +66,7 @@ All need an administrator who entered their password within the hour. Otherwise 
 
 | Method and path | Does |
 |---|---|
-| `GET /admin/overview`, `/rooms`, `/audit`, `/limits` | Status, rooms, audit history, limits reached |
+| `GET /admin/overview`, `/rooms`, `/audit`, `/limits` | Status, rooms, audit history, limits reached. The overview lists every replica heard in the last 15 s with its own socket count, and whether this replica hears Redis. `/limits` shows refusals by the replica that answered |
 | `GET /admin/rooms/{code}/names` | Player names in one room. Writes an audit entry |
 | `POST /admin/rooms/{code}/suspension` | Suspends or restores, with a reason |
 | `GET`, `PUT /admin/settings` | Platform settings |

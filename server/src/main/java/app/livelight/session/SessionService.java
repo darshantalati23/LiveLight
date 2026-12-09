@@ -5,6 +5,7 @@ import static app.livelight.shared.Sql.time;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -95,6 +96,18 @@ public class SessionService {
 
     public boolean stillValid(Session session) {
         return refresh(session).isPresent();
+    }
+
+    /** Which of these sessions in a room the database still accepts. One query for any number of sockets. */
+    public Set<String> stillValid(UUID roomId, Collection<String> tokenHashes) {
+        Instant now = clock.instant();
+        return Set.copyOf(jdbc.sql("""
+                SELECT s.token_hash FROM sessions s
+                LEFT JOIN cohosts c ON c.id = s.cohost_id
+                LEFT JOIN account_sessions x ON x.id = s.account_session_id
+                WHERE s.token_hash = ANY(?) AND s.room_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+                  AND c.revoked_at IS NULL AND (x.id IS NULL OR x.expires_at > ?)""")
+                .param(tokenHashes.toArray(String[]::new)).param(roomId).param(time(now)).param(time(now)).query(String.class).list());
     }
 
     /** Ends every host session, except one if given. */

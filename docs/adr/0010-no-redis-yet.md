@@ -1,5 +1,7 @@
 # 10. No Redis or message broker yet
 
+**Superseded** by [ADR 21](0021-postgresql-decides-redis-tells.md) to [ADR 23](0023-redis-pub-sub.md) in phase 4, which followed the order planned here: outbox relay first, Redis Pub/Sub for fan-out second.
+
 **Context.** Real-time systems often start with Redis or Kafka.
 
 **Options.** Add them now; get one instance right first.

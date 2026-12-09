@@ -129,10 +129,9 @@ public class Cohosts {
             String line = edit.apply(new Change(room, clock.instant(), null, "Host", host.auditId(), action));
             events.append(new Change(room, clock.instant(), null, "Host", host.auditId(), action), Kind.PEOPLE, line);
             audit.record(host.auditId(), "Host", action, room.code(), detail == null ? line : detail);
-            publisher.publishAfterCommit(room.id());
+            // Every replica closes the socket of anyone whose access has just ended.
+            publisher.accessChangedAfterCommit(room.id());
         });
-        // Closes the connection of anyone whose access has just ended.
-        publisher.disconnectRevoked(host.roomId());
     }
 
     /** `assignments` is always a constant from this class. Returns the co-host's name. */

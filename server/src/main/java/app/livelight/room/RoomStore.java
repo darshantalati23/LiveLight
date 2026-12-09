@@ -56,6 +56,12 @@ public class RoomStore {
                 .orElseThrow(() -> new Rejection(RejectionCode.NOT_FOUND));
     }
 
+    /** Like lock(), but gives up at once if someone else holds the room. For background work that can try again. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Room> lockIfFree(UUID id) {
+        return jdbc.sql("SELECT * FROM rooms WHERE id = ? FOR UPDATE SKIP LOCKED").param(id).query(RoomStore::map).optional();
+    }
+
     public Stage stage(UUID roomId) {
         List<Stage> stages = stages(roomId);
         return stages.stream().filter(s -> s.status() != Stage.Status.UPCOMING).reduce((a, b) -> b).orElse(stages.getFirst());

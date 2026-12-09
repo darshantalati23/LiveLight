@@ -25,7 +25,7 @@ function now(room: Room): { tone: Tone; text: string } {
   return { tone: 'off', text: `Question ${room.round.question}` }
 }
 
-export function SpectatorScreen({ room, link }: { room: Room; link: Link }) {
+export function SpectatorScreen({ room, link, slow = false }: { room: Room; link: Link; slow?: boolean }) {
   const stage = activeStage(room)
   const state = now(room)
   const finished = room.phase === 'finished'
@@ -35,8 +35,8 @@ export function SpectatorScreen({ room, link }: { room: Room; link: Link }) {
     <div className="watch">
       <header className="row row--between">
         <Brand to={null} size={16} />
-        <Status tone={link === 'online' ? 'ok' : link === 'recovering' ? 'warn' : 'bad'}>
-          {link === 'online' ? 'Live' : link === 'recovering' ? 'Reconnecting' : 'Offline: showing the last update'}
+        <Status tone={link === 'online' ? (slow ? 'warn' : 'ok') : link === 'recovering' ? 'warn' : 'bad'}>
+          {link === 'online' ? (slow ? 'Slow updates' : 'Live') : link === 'recovering' ? 'Reconnecting' : 'Offline: showing the last update'}
         </Status>
       </header>
       <div>
@@ -72,7 +72,7 @@ export function SpectatorScreen({ room, link }: { room: Room; link: Link }) {
 
 export function SpectatorPage() {
   const code = normaliseCode(useParams().code ?? '')
-  const { room, link, refused } = useConnection(code, 'spectator')
+  const { room, link, degraded, refused } = useConnection(code, 'spectator')
   useTitle(room ? `Watching ${room.config.name}` : 'Spectate')
   if (refused === 'SPECTATORS_OFF')
     return <Missing title="Spectating is switched off">The organiser hasn’t opened this event to an audience view.</Missing>
@@ -81,7 +81,7 @@ export function SpectatorPage() {
   if (room.status === 'suspended') return <Missing title="This event has been suspended">It is no longer being shown.</Missing>
   return (
     <main>
-      <SpectatorScreen room={room} link={link} />
+      <SpectatorScreen room={room} link={link} slow={degraded} />
     </main>
   )
 }

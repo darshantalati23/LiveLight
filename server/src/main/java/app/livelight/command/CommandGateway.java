@@ -128,7 +128,8 @@ public class CommandGateway {
             return new CommandResult(e.code, e.detail, false, 0);
         } catch (DataAccessException | TransactionException e) {
             // Usually nothing was saved, but a connection lost during COMMIT leaves it
-            // unknown. The snapshot published below shows the client what is true.
+            // unknown. The snapshot published below shows the client what is true, and a
+            // retry with the same command id returns the first result if there was one.
             log.error("Command {} failed", command.type(), e);
             publisher.publish(session.roomId());
             return CommandResult.refused(RejectionCode.SERVICE_UNAVAILABLE);
@@ -140,7 +141,9 @@ public class CommandGateway {
     private CommandResult handle(TransactionStatus tx, Session connected, Command command) {
         Room room = rooms.lock(connected.roomId());
         long versionBefore = room.version();
-        // Read the clock only now: while we waited for the lock, time passed.
+        // Read the clock only now: while we waited for the lock, time passed. It is the
+        // database's time on every replica (DatabaseClock), so deadlines do not depend on
+        // which replica took the command. SQL's now() would be the earlier transaction start.
         Instant now = clock.instant();
         // The connection may be hours old. Access and permissions are whatever the database says now.
         Session session = sessions.refresh(connected).orElseThrow(() -> new Rejection(RejectionCode.UNAUTHORIZED,
@@ -281,15 +284,20 @@ public class CommandGateway {
     /**
      * Closes rounds whose time is up, with no browser involved. Deadlines are in
      * the database, so this also catches up after a restart.
+     *
+     * Every replica runs this. A timer still expires once: whoever takes the room lock
+     * first applies it, and anyone after finds it already done (expireTimer checks under
+     * the lock). A room that is locked right now is skipped rather than waited for: the
+     * command holding it expires the timer itself, and otherwise the next sweep does.
      */
     @Scheduled(fixedDelay = 250)
     void sweepTimers() {
         for (UUID roomId : jdbc.sql("SELECT id FROM rooms WHERE timer_ends_at <= ? AND NOT suspended").param(time(clock.instant())).query(UUID.class).list()) {
             try {
-                transaction.executeWithoutResult(tx -> {
-                    Room room = rooms.lock(roomId);
+                transaction.executeWithoutResult(tx -> rooms.lockIfFree(roomId).ifPresent(room -> {
+                    // Read the clock only now that the room is ours, as commands do.
                     if (!room.suspended() && rounds.expireTimer(new Change(room, clock.instant(), "Timer", "timer.expired"))) publisher.publishAfterCommit(roomId);
-                });
+                }));
             } catch (RuntimeException e) {
                 // One broken room must not stop the timers of the others. Tried again next sweep.
                 log.error("Could not expire the timer of room {}", roomId, e);
