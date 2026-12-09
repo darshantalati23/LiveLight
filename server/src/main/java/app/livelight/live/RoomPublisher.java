@@ -91,6 +91,8 @@ public class RoomPublisher {
         final ReentrantLock sending = new ReentrantLock();
         /** The newest version this replica has read for the room. Notices at or below it are old news. */
         volatile long version = -1;
+        /** Who was connected in the last state sent, so a change in presence that no notice reported is still noticed. */
+        volatile String who;
 
         /** What this replica alone can see. Used when Redis cannot be asked. */
         Views.Presence local() {
@@ -220,18 +222,23 @@ public class RoomPublisher {
         }
         opened.increment();
         presence.add(roomId, connection.id, connection.presenceKind(), participantOf(connection));
-        bus.trySend(new Bus.Notice("PRESENCE", roomId, -1, bus.me(), 0));
+        // A public screen changes nothing anyone sees, so the other replicas are not bothered.
+        if (connection.presenceKind().shown()) bus.trySend(new Bus.Notice("PRESENCE", roomId, -1, bus.me(), 0));
         publish(roomId);
     }
 
     /** A person is offline only when their last connection has gone. */
     void disconnect(ClientConnection connection) {
         UUID roomId = connection.grant.room().id();
+        AtomicBoolean wasHere = new AtomicBoolean();
         channels.computeIfPresent(roomId, (id, channel) -> {
-            channel.connections.remove(connection);
+            wasHere.set(channel.connections.remove(connection));
             return channel.connections.isEmpty() ? null : channel;
         });
+        // Refused as one too many: it was never counted, so there is nothing to undo.
+        if (!wasHere.get()) return;
         presence.remove(roomId, connection.id);
+        if (!connection.presenceKind().shown()) return;
         // A page reload reconnects within a moment; waiting avoids a flicker of "away".
         Thread.startVirtualThread(() -> {
             try {
@@ -273,6 +280,11 @@ public class RoomPublisher {
     /** Players connected through any replica, or through this one if Redis cannot be asked. */
     public int connectedPlayers(UUID roomId) {
         return presenceOf(roomId, channels.get(roomId)).players().size();
+    }
+
+    /** Short, and different whenever the host's presence or the set of connected players changes. */
+    private static String whoKey(Views.Presence who) {
+        return who.hostHere() + ":" + who.players().size() + ":" + who.players().hashCode();
     }
 
     private Views.Presence presenceOf(UUID roomId, Channel channel) {
@@ -329,9 +341,10 @@ public class RoomPublisher {
             Set<String> valid = tokens.isEmpty() ? Set.of() : sessions.stillValid(roomId, tokens);
             if (valid.size() < tokens.size() && gone(roomId, channel)) return;
             Views.Presence who = presenceOf(roomId, channel);
+            String whoKey = whoKey(who);
             boolean degraded = !bus.healthy();
             // Screens that already show exactly this are skipped: notices often arrive twice.
-            String shown = snapshot.room().version() + "|" + who.hostHere() + who.players().hashCode() + "|" + degraded;
+            String shown = snapshot.room().version() + "|" + whoKey + "|" + degraded;
             String forPublic = null;
             for (ClientConnection c : recipients) {
                 if (c.grant.session() != null && !valid.contains(c.grant.session().tokenHash())) {
@@ -356,6 +369,7 @@ public class RoomPublisher {
                 c.shown = shown;
             }
             channel.version = Math.max(channel.version, snapshot.room().version());
+            channel.who = whoKey;
         } catch (Rejection e) {
             // Deleted while a screen was left open.
             for (ClientConnection c : channel.connections) c.close(NO_SUCH_ROOM);
@@ -433,6 +447,11 @@ public class RoomPublisher {
                 if (version != null && channel.version >= 0) repaired.increment();
                 publish(id);
             }
+            // Presence that changed with no notice: one was lost, or a dead replica's sockets have now run out.
+            for (UUID id : ids) {
+                Channel channel = channels.get(id);
+                if (channel != null && channel.who != null && !whoKey(presenceOf(id, channel)).equals(channel.who)) publish(id);
+            }
         } catch (RuntimeException e) {
             log.warn("Could not compare rooms with the database: {}", e.toString());
         }
@@ -459,28 +478,13 @@ public class RoomPublisher {
         lastReconcileMs = 0;
     }
 
-    /** Pushes back the expiry of this replica's presence, and writes it again in case Redis lost it. */
-    @Scheduled(fixedRate = 15_000)
-    void refreshPresence() {
-        Map<UUID, Map<String, String>> all = new HashMap<>();
-        channels.forEach((roomId, channel) -> all.put(roomId, channel.connections.stream()
-                .collect(Collectors.toMap(c -> c.id, c -> Presence.value(c.presenceKind(), participantOf(c))))));
-        if (!all.isEmpty()) presence.refresh(all);
-    }
-
-    /**
-     * A replica that stops sending heartbeats is gone, and so are its sockets. Rooms on
-     * this replica are refreshed so their screens stop showing those people as connected.
-     */
-    private final Set<String> knownAlive = ConcurrentHashMap.newKeySet();
-
+    /** Confirms that this replica's sockets are still open, and writes them again in case Redis lost them. */
     @Scheduled(fixedRate = 5_000)
-    void noticeDeparted() {
-        Set<String> alive = bus.alive();
-        boolean someoneLeft = !alive.containsAll(knownAlive);
-        knownAlive.retainAll(alive);
-        knownAlive.addAll(alive);
-        if (someoneLeft && bus.healthy()) channels.keySet().forEach(this::publish);
+    void refreshPresence() {
+        Map<UUID, Map<String, Presence.Socket>> all = new HashMap<>();
+        channels.forEach((roomId, channel) -> all.put(roomId, channel.connections.stream()
+                .collect(Collectors.toMap(c -> c.id, c -> new Presence.Socket(c.presenceKind(), participantOf(c))))));
+        if (!all.isEmpty()) presence.refresh(all);
     }
 
     /** Finds connections that died without closing, such as a phone that left the Wi-Fi. */

@@ -399,7 +399,7 @@ class ClusterTest {
         String me = id(onE);
         game.host.within(10, s -> connected(s, "Asha"));
         cluster.kill(e);
-        // Its heartbeats stop; within the peer timeout everyone forgets its sockets.
+        // E no longer confirms its sockets in Redis. Once their lease runs out, nobody counts them.
         game.host.within(30, s -> !connected(s, "Asha"));
         Live onB = asha.movedTo(b.port).live(game.code, "participant");
         assertThat(id(onB)).isEqualTo(me);
@@ -492,6 +492,35 @@ class ClusterTest {
         long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
         while (cluster.number("SELECT count(*) FROM outbox") > 0 && System.nanoTime() < deadline) Cluster.pause(200);
         assertThat(cluster.number("SELECT count(*) FROM outbox")).isZero();
+    }
+
+    @Test
+    void aHangingRedisSlowsNothingDown() {
+        Game game = new Game(a, Map.of());
+        Live asha = game.playing(b, "Asha");
+        ok(game.host.send("event.start"));
+        // Connections stay open but nothing comes back, as with a paused or overloaded Redis.
+        cluster.redis.freeze();
+        try {
+            // The first command to meet the silence waits for its one-second timeout...
+            game.player(b, "Ben");
+            // ...after which B uses its fallbacks at once for a while, instead of waiting each time.
+            for (String name : List.of("Chen", "Dia", "Eli", "Femi", "Gus")) {
+                long started = System.nanoTime();
+                game.player(b, name);
+                assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(800));
+            }
+            String attempt = game.arm();
+            asha.within(10, s -> phase(s).equals("armed"));
+            long started = System.nanoTime();
+            ok(asha.send("buzz", attempt, Map.of()));
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(800));
+            game.host.within(10, s -> phase(s).equals("answering"));
+            asha.within(15, s -> asha.lastEvent().path("degraded").booleanValue());
+        } finally {
+            cluster.redis.restore();
+        }
+        asha.within(20, s -> !asha.lastEvent().path("degraded").booleanValue());
     }
 
     @Test

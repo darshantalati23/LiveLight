@@ -28,6 +28,8 @@ class LimitsTest extends ServerTest {
     private ApplicationContext context;
     @Autowired
     private AttemptLimiter limiter;
+    @Autowired
+    private org.springframework.data.redis.core.StringRedisTemplate redis;
 
     /** 120 phones behind one address look the room up, join and connect at the same moment. */
     @Test
@@ -87,6 +89,23 @@ class LimitsTest extends ServerTest {
         } finally {
             counts.clear();
         }
+    }
+
+    @Test
+    void aRefundAfterTheCountRanOutLeavesNothingBehind() {
+        AttemptLimiter.Try attempt = limiter.begin("refund-check", "someone", 10);
+        // The count's two minutes passed, or Redis restarted, before the try turned out to be legitimate.
+        redis.delete(redis.keys("livelight:limit:*:refund-check:*"));
+        attempt.succeeded();
+        // A plain DECR would have left a count of -1 that never expires.
+        assertThat(redis.keys("livelight:limit:*:refund-check:*")).isEmpty();
+    }
+
+    @Test
+    void whileRedisIsAwayTheReplicasTogetherAllowNoMoreThanTheLimit() {
+        assertThat((Integer) ReflectionTestUtils.invokeMethod(AttemptLimiter.class, "share", 10, 3)).isEqualTo(3);
+        assertThat((Integer) ReflectionTestUtils.invokeMethod(AttemptLimiter.class, "share", 10, 1)).isEqualTo(10);
+        assertThat((Integer) ReflectionTestUtils.invokeMethod(AttemptLimiter.class, "share", 2, 3)).isEqualTo(1);
     }
 
     @Test

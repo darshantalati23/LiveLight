@@ -3,13 +3,11 @@ package app.livelight.cluster;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.slf4j.Logger;
@@ -38,7 +36,11 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * To know whether its own subscription really works, each replica sends itself a
  * heartbeat every two seconds. Hearing it back is the test. The same heartbeats tell
- * every replica which others are alive, which is how presence forgets a dead one.
+ * every replica which others are alive, for the console.
+ *
+ * A Redis that hangs, rather than refusing, makes every command wait for its one-second
+ * timeout. So after one failure, callers skip Redis for a few seconds and use their
+ * fallback at once (redisUsable). The heartbeat keeps trying, and is what notices Redis is back.
  */
 @Component
 public class Bus {
@@ -48,6 +50,7 @@ public class Bus {
     private static final Duration HEALTHY_WITHIN = Duration.ofSeconds(6);
     /** A replica that has sent nothing for this long is treated as gone. */
     static final Duration PEER_TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration SKIP_REDIS_FOR = Duration.ofSeconds(5);
 
     /**
      * Never carries data from a room, only which room changed and to which version.
@@ -75,6 +78,7 @@ public class Bus {
     private final List<Runnable> onRecovered = new CopyOnWriteArrayList<>();
     private final Map<String, Peer> peers = new ConcurrentHashMap<>();
     private volatile long ownBeatHeardMs;
+    private volatile long skipRedisUntilMs;
     private volatile boolean healthy;
     private volatile IntSupplier localConnections = () -> 0;
 
@@ -103,13 +107,24 @@ public class Bus {
         localConnections = counter;
     }
 
-    /** Throws if Redis cannot be reached, so the caller can keep the notice and try again. */
-    public void send(Notice notice) {
-        redis.convertAndSend(CHANNEL, json.writeValueAsString(notice));
+    /**
+     * Throws if Redis cannot be reached, so the caller can keep the notice and try again.
+     *
+     * @return how many replicas were subscribed and heard it, this one included
+     */
+    public long send(Notice notice) {
+        try {
+            Long heard = redis.convertAndSend(CHANNEL, json.writeValueAsString(notice));
+            return heard == null ? 0 : heard;
+        } catch (RuntimeException e) {
+            redisFailed();
+            throw e;
+        }
     }
 
     /** For advisory notices that are not worth retrying, such as presence. */
     public void trySend(Notice notice) {
+        if (!redisUsable()) return;
         try {
             send(notice);
         } catch (RuntimeException e) {
@@ -117,16 +132,19 @@ public class Bus {
         }
     }
 
+    /** False for a few seconds after a Redis command failed or timed out: callers should use their fallback without waiting. */
+    public boolean redisUsable() {
+        return System.currentTimeMillis() >= skipRedisUntilMs;
+    }
+
+    /** Called by anyone whose Redis command failed. */
+    public void redisFailed() {
+        skipRedisUntilMs = System.currentTimeMillis() + SKIP_REDIS_FOR.toMillis();
+    }
+
     /** True while this replica's own heartbeats come back, which means it also hears everyone else. */
     public boolean healthy() {
         return healthy;
-    }
-
-    /** Replicas heard from recently, this one included. Presence ignores entries from any other. */
-    public Set<String> alive() {
-        long cutoff = System.currentTimeMillis() - PEER_TIMEOUT.toMillis();
-        return Stream.concat(Stream.of(me), peers.values().stream().filter(p -> p.lastSeenMs() > cutoff).map(Peer::id))
-                .collect(Collectors.toSet());
     }
 
     /** Every replica heard from recently, with its own count of sockets. Approximate by up to one heartbeat. */
@@ -141,6 +159,9 @@ public class Bus {
         try {
             notice = json.readValue(message, Notice.class);
         } catch (RuntimeException e) {
+            notice = null;
+        }
+        if (notice == null || notice.kind() == null || notice.from() == null || (!notice.kind().equals("BEAT") && notice.roomId() == null)) {
             log.warn("Ignored an unreadable notice");
             return;
         }
@@ -162,8 +183,16 @@ public class Bus {
 
     @Scheduled(initialDelay = 0, fixedRate = 2_000)
     void heartbeat() {
-        trySend(new Notice("BEAT", null, 0, me, localConnections.getAsInt()));
-        if (healthy && System.currentTimeMillis() - ownBeatHeardMs > HEALTHY_WITHIN.toMillis()) changeHealth(false);
+        // Sent even while others skip Redis: this is the probe that finds it working again.
+        try {
+            send(new Notice("BEAT", null, 0, me, localConnections.getAsInt()));
+        } catch (RuntimeException e) {
+            log.debug("Heartbeat not sent: {}", e.toString());
+        }
+        long now = System.currentTimeMillis();
+        if (healthy && now - ownBeatHeardMs > HEALTHY_WITHIN.toMillis()) changeHealth(false);
+        // Replicas get a new name each time they start, so old names are forgotten.
+        peers.values().removeIf(p -> now - p.lastSeenMs() > 4 * PEER_TIMEOUT.toMillis());
     }
 
     private synchronized void changeHealth(boolean now) {
@@ -184,11 +213,11 @@ public class Bus {
         /**
          * While Redis is unreachable, fail at once instead of queueing commands until a
          * timeout. Every caller has a fallback, and waiting would only slow requests down.
+         * Added to Spring Boot's own options, so its connect and command timeouts stay.
          */
         @Bean
-        org.springframework.boot.data.redis.autoconfigure.LettuceClientConfigurationBuilderCustomizer failFast() {
-            return builder -> builder.clientOptions(io.lettuce.core.ClientOptions.builder()
-                    .disconnectedBehavior(io.lettuce.core.ClientOptions.DisconnectedBehavior.REJECT_COMMANDS).build());
+        org.springframework.boot.data.redis.autoconfigure.LettuceClientOptionsBuilderCustomizer failFast() {
+            return options -> options.disconnectedBehavior(io.lettuce.core.ClientOptions.DisconnectedBehavior.REJECT_COMMANDS);
         }
 
         /** Spring's container re-subscribes by itself after Redis comes back. */

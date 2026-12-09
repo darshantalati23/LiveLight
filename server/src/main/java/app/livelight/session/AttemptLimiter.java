@@ -15,6 +15,7 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import app.livelight.cluster.Bus;
 import app.livelight.shared.Rejection;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -27,10 +28,10 @@ import jakarta.servlet.http.HttpServletRequest;
  * traffic is not limited tightly per address, because a whole hall often shares one.
  * See docs/adr/0018.
  *
- * The count is shared by every replica through Redis (docs/adr/0026); otherwise three
+ * The count is shared by every replica through Redis (docs/adr/0029); otherwise three
  * replicas would allow three times the guesses. If Redis cannot be reached, each replica
- * counts on its own and allows only its share of the limit, so a guess never becomes free.
- * Counts live for two minutes, so they cannot pile up.
+ * counts on its own and allows only its share of the limit, rounded down, so a guess
+ * never becomes free. Counts live for two minutes, so they cannot pile up.
  */
 @Component
 public class AttemptLimiter {
@@ -52,12 +53,14 @@ public class AttemptLimiter {
     private final Clock clock;
     private final Settings settings;
     private final StringRedisTemplate redis;
+    private final Bus bus;
     private final Counter fallbacks;
 
-    AttemptLimiter(Clock clock, Settings settings, StringRedisTemplate redis, MeterRegistry meters) {
+    AttemptLimiter(Clock clock, Settings settings, StringRedisTemplate redis, Bus bus, MeterRegistry meters) {
         this.clock = clock;
         this.settings = settings;
         this.redis = redis;
+        this.bus = bus;
         this.fallbacks = Counter.builder("livelight.limits.fallback").description("Limits counted locally because Redis was unreachable").register(meters);
     }
 
@@ -69,26 +72,34 @@ public class AttemptLimiter {
      */
     public Try begin(String action, String subject, int perMinute) {
         long minute = clock.millis() / 60_000;
-        // Hashed, so Redis holds no addresses or emails, only counts.
+        // Hashed, so addresses and emails are not stored as they are. Not secret: a short
+        // value such as an IPv4 address can be found by hashing every possible one.
         String key = "livelight:limit:" + minute + ":" + action + ":" + Secrets.sha256(subject).substring(0, 24);
-        Long count;
-        try {
-            count = redis.execute(COUNT, List.of(key), "120000");
-        } catch (RuntimeException e) {
-            count = null;
+        Long count = null;
+        if (bus.redisUsable()) {
+            try {
+                count = redis.execute(COUNT, List.of(key), "120000");
+            } catch (RuntimeException e) {
+                bus.redisFailed();
+            }
         }
         if (count == null) {
             fallbacks.increment();
-            return beginLocally(minute, action, subject, (perMinute + settings.replicas() - 1) / settings.replicas());
+            return beginLocally(minute, action, subject, share(perMinute, settings.replicas()));
         }
         if (count > perMinute) refuse(minute, action);
         return () -> {
             try {
-                redis.opsForValue().decrement(key);
+                redis.execute(REFUND, List.of(key));
             } catch (RuntimeException e) {
                 // The try stays counted. Only ever stricter.
             }
         };
+    }
+
+    /** One replica's part of a limit while each counts alone: together never more than the limit, but at least one try. */
+    static int share(int perMinute, int replicas) {
+        return Math.max(1, perMinute / replicas);
     }
 
     /** INCR and the expiry together, so a key can never be left without one. */
@@ -96,6 +107,11 @@ public class AttemptLimiter {
             local n = redis.call('INCR', KEYS[1])
             if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
             return n""", Long.class);
+
+    /** Only a count that still exists is lowered. A plain DECR would create a key with no expiry. */
+    private static final RedisScript<Long> REFUND = RedisScript.of("""
+            if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('DECR', KEYS[1]) end
+            return 0""", Long.class);
 
     private void refuse(long minute, String action) {
         synchronized (refusals) {

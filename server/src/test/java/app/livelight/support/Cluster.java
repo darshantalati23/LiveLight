@@ -181,6 +181,14 @@ public final class Cluster implements AutoCloseable {
     @Override
     public void close() throws IOException {
         for (Replica r : replicas.values()) if (r.process != null) r.process.destroyForcibly();
+        // Waited for, so no replica outlives the tests holding ports or connections.
+        for (Replica r : replicas.values()) {
+            try {
+                if (r.process != null) r.process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         postgres.close();
         redis.close();
     }
