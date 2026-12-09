@@ -230,12 +230,14 @@ class ClusterTest {
         ok(ashaOnB.send("buzz", attempt, Map.of()));
         ok(game.host.send("judge", attempt, Map.of("result", "incorrect")));
         ok(game.host.send("round.reopen", attempt, Map.of()));
-        String again = game.host.within(5, s -> phase(s).equals("armed")).at("/game/round/id").stringValue();
+        // The reopened attempt, not the first one, which the host's screen may still show for a moment.
+        String again = game.host.within(5, s -> phase(s).equals("armed") && !s.at("/game/round/id").stringValue().equals(attempt))
+                .at("/game/round/id").stringValue();
         // Asha tries again through another replica: still out of this question.
         Live ashaOnC = asha.movedTo(c.port).live(game.code, "participant");
-        ashaOnC.within(5, s -> phase(s).equals("armed"));
+        ashaOnC.within(5, s -> s.at("/game/round/id").stringValue().equals(again));
         assertThat(ashaOnC.send("buzz", again, Map.of()).accepted()).isFalse();
-        bilal.within(5, s -> phase(s).equals("armed"));
+        bilal.within(5, s -> s.at("/game/round/id").stringValue().equals(again));
         ok(bilal.send("buzz", again, Map.of()));
     }
 
