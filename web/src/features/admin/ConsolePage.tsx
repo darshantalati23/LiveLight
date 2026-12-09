@@ -30,7 +30,9 @@ type State = keyof typeof STATES
 interface RoomRow { code: string; name: string; state: State; players: number; connected: number; capacity: number; owned: boolean; createdAt: number; activeAt: number }
 interface Overview {
   rooms: Partial<Record<State, number>>
-  health: { version: string; uptimeMs: number; databaseMs: number; databaseActive: number; databaseWaiting: number; databaseMax: number; openConnections: number; memoryUsedMb: number; memoryMaxMb: number }
+  health: { version: string; uptimeMs: number; databaseMs: number; databaseActive: number; databaseWaiting: number; databaseMax: number; openConnections: number; memoryUsedMb: number; memoryMaxMb: number; instance: string }
+  replicas: { id: string; connections: number; lastSeenMs: number }[]
+  redisWorks: boolean
 }
 interface Settings { maintenance: boolean; guestRooms: boolean; registration: 'open' | 'invite' | 'closed'; spectators: boolean; maxCapacity: number; maxActiveRooms: number; guestRetentionDays: number; ownerRetentionDays: number }
 interface AuditEntry { id: number; at: number; actor: string; action: string; roomCode: string | null; detail: string }
@@ -111,13 +113,22 @@ function OverviewSection({ onConfirmed }: { onConfirmed: () => void }) {
     <>
       <h1>Overview</h1>
       <Loaded load={load} onConfirmed={onConfirmed}>
-        {({ rooms, health }) => (
+        {({ rooms, health, replicas, redisWorks }) => (
           <>
             <dl className="admin__summary">
               {(Object.keys(STATES) as State[]).filter((s) => s !== 'expired').map((s) => <div key={s}><dt>{STATES[s].label}</dt><dd>{rooms[s] ?? 0}</dd></div>)}
-              <div><dt>Open live screens</dt><dd>{health.openConnections}</dd></div>
+              <div><dt>Open live screens, about</dt><dd>{replicas.reduce((n, r) => n + r.connections, 0)}</dd></div>
             </dl>
-            <h2>This server</h2>
+            <h2>Server replicas</h2>
+            {!redisWorks && <Notice tone="hold" title="This replica cannot reach Redis">It still works and saves everything, but it cannot see the other replicas. Live screens on other replicas may lag by a second.</Notice>}
+            <table className="table">
+              <thead><tr><th>Replica</th><th className="r">Live screens</th></tr></thead>
+              <tbody>
+                {replicas.map((r) => <tr key={r.id}><td className="code">{r.id}{r.id === health.instance && ' (this page)'}</td><td className="r">{r.connections}</td></tr>)}
+              </tbody>
+            </table>
+            <p className="small muted">Each replica reports its own count every two seconds. A replica that goes quiet for 15 seconds disappears from this list.</p>
+            <h2>The replica that answered</h2>
             <table className="table">
               <tbody>
                 <tr><td>Version</td><td className="code">{health.version}</td></tr>
