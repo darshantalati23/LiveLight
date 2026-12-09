@@ -165,8 +165,8 @@ async function recovery(players) {
       await new Promise((t) => setTimeout(t, 500))
       try {
         const again = await connect(r.code, 'participant', cookie)
-        if (again.instance !== victim) return now() - killed
         again.socket.close()
+        if (again.instance !== victim) return now() - killed
       } catch {
         // Not yet: nginx may still try the dead replica once.
       }
@@ -184,3 +184,5 @@ results.push(await workload('independent', 6, 10))
 if (process.env.RECOVERY) results.push(await recovery(30))
 if (sampler) clearInterval(sampler)
 console.log(JSON.stringify({ results, database: sampled }, null, 2))
+// A socket that opened after its connect() had given up would otherwise keep Node running.
+process.exit(0)
