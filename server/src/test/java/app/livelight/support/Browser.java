@@ -84,7 +84,9 @@ public class Browser {
     }
 
     private HttpRequest.Builder request(String path) {
-        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path)).header("X-Real-IP", address);
+        // Long enough for a request that waits out a lost database (30 s), short enough that a hang fails the test.
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path)).timeout(java.time.Duration.ofSeconds(60))
+                .header("X-Real-IP", address);
         if (origin != null) builder.header("Origin", origin);
         if (!cookies.isEmpty()) builder.header("Cookie", cookieHeader());
         return builder;

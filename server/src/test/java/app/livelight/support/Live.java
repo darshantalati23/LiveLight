@@ -35,7 +35,8 @@ public class Live implements WebSocket.Listener {
         this.room = room;
         if (origin != null) builder.header("Origin", origin);
         if (!cookies.isEmpty()) builder.header("Cookie", cookies);
-        this.socket = builder.buildAsync(uri, this).join();
+        // Bounded, so a server that never answers fails the test instead of hanging it.
+        this.socket = builder.connectTimeout(java.time.Duration.ofSeconds(10)).buildAsync(uri, this).orTimeout(30, TimeUnit.SECONDS).join();
     }
 
     // ---- Sending ----
@@ -63,7 +64,7 @@ public class Live implements WebSocket.Listener {
     }
 
     public void sendText(String text) {
-        socket.sendText(text, true).join();
+        socket.sendText(text, true).orTimeout(10, TimeUnit.SECONDS).join();
     }
 
     public void drop() {
