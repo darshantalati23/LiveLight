@@ -60,7 +60,7 @@ A hall full of phones often shares one address, so limits per address are genero
 | New rooms | 30 per address, 300 in all |
 | Unknown room codes | 300 per address |
 | Joining | 600 per room |
-| Wrong passcodes | 100 per address and room, 300 per room |
+| Wrong passcodes | 100 per address and room, counted only when wrong; 300 tries per room, counted first |
 | Wrong recovery keys | 10 per address and room, 60 per room |
 | Sign-in | 10 per address and email, 100 per email, 60 per address |
 | Registering, resets | 20 per address |

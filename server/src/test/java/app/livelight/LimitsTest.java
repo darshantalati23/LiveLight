@@ -55,23 +55,28 @@ class LimitsTest extends ServerTest {
     }
 
     @Test
-    void tryingRandomCodesIsCutOffWithoutHidingRealRooms() {
+    void tryingRandomCodesIsCutOffWithoutHidingRealRooms() throws Exception {
         Game game = new Game();
         Browser scanner = browser();
         Browser.Response last = null;
-        for (int i = 0; i < 301; i++) last = scanner.get("/rooms/00000");
+        // Counted per minute: stopped, the clock cannot split the tries over two.
+        try (var sameMinute = clock.freeze()) {
+            for (int i = 0; i < 301; i++) last = scanner.get("/rooms/00000");
+        }
         assertThat(last.status()).isEqualTo(429);
         assertThat(browser().get("/rooms/" + game.code).status()).isEqualTo(200);
         assertThat(admin().get("/admin/limits").text()).contains("unknown room code").doesNotContain(scanner.address);
     }
 
     @Test
-    void aRoomRefusesAFloodOfWrongPasscodesFromManyAddresses() {
+    void aRoomRefusesAFloodOfWrongPasscodesFromManyAddresses() throws Exception {
         Game game = new Game(Map.of("passcode", "tiger"));
-        // 300 bcrypt comparisons would only slow the test down, so they are counted directly.
-        for (int i = 0; i < 300; i++) limiter.begin("passcode, one room", game.code, 300);
-        Browser.Response refused = browser().post("/rooms/" + game.code + "/participants", Map.of("name", "Asha", "passcode", "wrong"));
-        assertThat(refused.status()).isEqualTo(429);
+        try (var sameMinute = clock.freeze()) {
+            // 300 bcrypt comparisons would only slow the test down, so they are counted directly.
+            for (int i = 0; i < 300; i++) limiter.begin("passcode, one room", game.code, 300);
+            Browser.Response refused = browser().post("/rooms/" + game.code + "/participants", Map.of("name", "Asha", "passcode", "wrong"));
+            assertThat(refused.status()).isEqualTo(429);
+        }
     }
 
     @Test
@@ -88,6 +93,18 @@ class LimitsTest extends ServerTest {
             assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(limiter, "beginLocally", minute, "guess", "another newcomer", 10)).isInstanceOf(Rejection.class);
         } finally {
             counts.clear();
+        }
+    }
+
+    @Test
+    void onlyWrongPasscodesCountAgainstAnAddress() throws Exception {
+        try (var sameMinute = clock.freeze()) {
+            // 150 right passcodes typed at the same moment: none is refused, because none was wrong.
+            List<AttemptLimiter.Mistakes> tries = new ArrayList<>();
+            for (int i = 0; i < 150; i++) tries.add(limiter.mistakes("mistakes-check", "one hall", 100));
+            // 100 wrong ones, and the next try is refused.
+            for (int i = 0; i < 100; i++) tries.get(i).wrong();
+            assertThatThrownBy(() -> limiter.mistakes("mistakes-check", "one hall", 100)).isInstanceOf(Rejection.class);
         }
     }
 

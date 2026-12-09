@@ -104,11 +104,15 @@ class RoomController {
             return ResponseEntity.noContent().build();
         }
         if (room.passcodeHash() != null) {
-            // Allows for a hall on one address making honest typing mistakes.
-            AttemptLimiter.Try mine = limiter.begin("passcode", limiter.address(request) + " " + room.code(), 100);
+            // Allows for a hall on one address making honest typing mistakes: only wrong ones count,
+            // so a hall typing the right one at the same moment never refuses itself.
+            AttemptLimiter.Mistakes mine = limiter.mistakes("passcode", limiter.address(request) + " " + room.code(), 100);
+            // Every try costs a bcrypt comparison, so all of them count here, first; right ones are refunded.
             AttemptLimiter.Try anyone = limiter.begin("passcode, one room", room.code(), 300);
-            if (!service.passcodeMatches(room, body.passcode())) throw new Rejection(RejectionCode.BAD_PASSCODE);
-            mine.succeeded();
+            if (!service.passcodeMatches(room, body.passcode())) {
+                mine.wrong();
+                throw new Rejection(RejectionCode.BAD_PASSCODE);
+            }
             anyone.succeeded();
         }
         // A full room of 500 can join within a minute. A script filling the room is slowed down.

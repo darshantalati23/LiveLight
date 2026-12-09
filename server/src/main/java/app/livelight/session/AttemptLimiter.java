@@ -97,6 +97,47 @@ public class AttemptLimiter {
         };
     }
 
+    /**
+     * For a limit on mistakes rather than tries: refuses once this minute's mistakes have
+     * reached the limit, and counts a try only when it turns out wrong. A hall typing the
+     * right passcode at the same moment is then never refused because of itself, which
+     * counting every try first, then refunding, cannot promise.
+     */
+    public Mistakes mistakes(String action, String subject, int perMinute) {
+        long minute = clock.millis() / 60_000;
+        String key = "livelight:limit:" + minute + ":" + action + ":" + Secrets.sha256(subject).substring(0, 24);
+        String value = null;
+        boolean shared = bus.redisUsable();
+        if (shared) {
+            try {
+                value = redis.opsForValue().get(key);
+            } catch (RuntimeException e) {
+                bus.redisFailed();
+                shared = false;
+            }
+        }
+        if (!shared) {
+            fallbacks.increment();
+            String local = localKey(minute, action, subject);
+            if (counts.getOrDefault(local, 0) >= share(perMinute, settings.replicas())) refuse(minute, action);
+            return () -> counts.merge(local, 1, Integer::sum);
+        }
+        if (value != null && Long.parseLong(value) >= perMinute) refuse(minute, action);
+        return () -> {
+            try {
+                redis.execute(COUNT, List.of(key), "120000");
+            } catch (RuntimeException e) {
+                bus.redisFailed();
+                counts.merge(localKey(minute, action, subject), 1, Integer::sum);
+            }
+        };
+    }
+
+    /** Call when the try was wrong. */
+    public interface Mistakes {
+        void wrong();
+    }
+
     /** One replica's part of a limit while each counts alone: together never more than the limit, but at least one try. */
     static int share(int perMinute, int replicas) {
         return Math.max(1, perMinute / replicas);
@@ -123,13 +164,19 @@ public class AttemptLimiter {
 
     /** The same count, in this replica's memory only. */
     Try beginLocally(long minute, String action, String subject, int perMinute) {
-        String key = minute + "|" + action + "|" + subject;
-        // A flood from very many addresses must not fill the memory, and must not switch the
-        // limits off either. Until the minute ends, newcomers share one count per action.
-        boolean full = counts.size() >= MAX_KEYS && !counts.containsKey(key);
-        String counted = full ? minute + "|" + action + "|everyone else" : key;
+        String counted = localKey(minute, action, subject);
         if (counts.merge(counted, 1, Integer::sum) > perMinute) refuse(minute, action);
         return () -> counts.computeIfPresent(counted, (k, n) -> n - 1);
+    }
+
+    /**
+     * A flood from very many addresses must not fill the memory, and must not switch the
+     * limits off either. Until the minute ends, newcomers share one count per action.
+     */
+    private String localKey(long minute, String action, String subject) {
+        String key = minute + "|" + action + "|" + subject;
+        boolean full = counts.size() >= MAX_KEYS && !counts.containsKey(key);
+        return full ? minute + "|" + action + "|everyone else" : key;
     }
 
     /** Call when the try was legitimate, so it does not count. */

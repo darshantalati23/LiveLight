@@ -16,5 +16,6 @@
 - Redis runs with a memory cap and evicts only keys that have an expiry. Under an extreme flood a counter could be evicted early, so a limit is not a defence against distributed attacks.
 - If Redis comes and goes within one minute, Redis counts and local counts are separate, so up to twice a limit can pass in that minute.
 - The share assumes `LIVELIGHT_REPLICAS` is the real number of replicas. Compose sets both from `SERVER_REPLICAS`.
+- Wrong passcodes per address are counted only when wrong, and refused once a minute's mistakes reach the limit. Counting every try first and refunding the right ones let a hall of 120 phones, typing the right passcode at the same moment, briefly count over 100 and refuse some of its own players. It showed up on CI's slower runner, once Redis added a round trip to each count. The per-room passcode limit still counts every try first, so a flood of simultaneous guesses stays bounded.
 
 **Reconsider when** limits must survive a Redis restart exactly.
