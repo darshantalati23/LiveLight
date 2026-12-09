@@ -10,10 +10,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import app.livelight.shared.Rejection;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import app.livelight.shared.RejectionCode;
 import app.livelight.shared.Settings;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,7 +25,12 @@ import jakarta.servlet.http.HttpServletRequest;
 /**
  * Counts tries within the current minute. Guesses are limited tightly. Ordinary
  * traffic is not limited tightly per address, because a whole hall often shares one.
- * In memory, so a restart forgets the counts. See docs/adr/0018.
+ * See docs/adr/0018.
+ *
+ * The count is shared by every replica through Redis (docs/adr/0026); otherwise three
+ * replicas would allow three times the guesses. If Redis cannot be reached, each replica
+ * counts on its own and allows only its share of the limit, so a guess never becomes free.
+ * Counts live for two minutes, so they cannot pile up.
  */
 @Component
 public class AttemptLimiter {
@@ -42,10 +51,14 @@ public class AttemptLimiter {
     };
     private final Clock clock;
     private final Settings settings;
+    private final StringRedisTemplate redis;
+    private final Counter fallbacks;
 
-    AttemptLimiter(Clock clock, Settings settings) {
+    AttemptLimiter(Clock clock, Settings settings, StringRedisTemplate redis, MeterRegistry meters) {
         this.clock = clock;
         this.settings = settings;
+        this.redis = redis;
+        this.fallbacks = Counter.builder("livelight.limits.fallback").description("Limits counted locally because Redis was unreachable").register(meters);
     }
 
     /**
@@ -56,18 +69,50 @@ public class AttemptLimiter {
      */
     public Try begin(String action, String subject, int perMinute) {
         long minute = clock.millis() / 60_000;
+        // Hashed, so Redis holds no addresses or emails, only counts.
+        String key = "livelight:limit:" + minute + ":" + action + ":" + Secrets.sha256(subject).substring(0, 24);
+        Long count;
+        try {
+            count = redis.execute(COUNT, List.of(key), "120000");
+        } catch (RuntimeException e) {
+            count = null;
+        }
+        if (count == null) {
+            fallbacks.increment();
+            return beginLocally(minute, action, subject, (perMinute + settings.replicas() - 1) / settings.replicas());
+        }
+        if (count > perMinute) refuse(minute, action);
+        return () -> {
+            try {
+                redis.opsForValue().decrement(key);
+            } catch (RuntimeException e) {
+                // The try stays counted. Only ever stricter.
+            }
+        };
+    }
+
+    /** INCR and the expiry together, so a key can never be left without one. */
+    private static final RedisScript<Long> COUNT = RedisScript.of("""
+            local n = redis.call('INCR', KEYS[1])
+            if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+            return n""", Long.class);
+
+    private void refuse(long minute, String action) {
+        synchronized (refusals) {
+            refusals.merge(minute + action, new Refusals(minute * 60_000, action, 1),
+                    (a, b) -> new Refusals(a.minute(), action, a.count() + 1));
+        }
+        throw new Rejection(RejectionCode.RATE_LIMITED);
+    }
+
+    /** The same count, in this replica's memory only. */
+    Try beginLocally(long minute, String action, String subject, int perMinute) {
         String key = minute + "|" + action + "|" + subject;
         // A flood from very many addresses must not fill the memory, and must not switch the
         // limits off either. Until the minute ends, newcomers share one count per action.
         boolean full = counts.size() >= MAX_KEYS && !counts.containsKey(key);
         String counted = full ? minute + "|" + action + "|everyone else" : key;
-        if (counts.merge(counted, 1, Integer::sum) > perMinute) {
-            synchronized (refusals) {
-                refusals.merge(minute + action, new Refusals(minute * 60_000, action, 1),
-                        (a, b) -> new Refusals(a.minute(), action, a.count() + 1));
-            }
-            throw new Rejection(RejectionCode.RATE_LIMITED);
-        }
+        if (counts.merge(counted, 1, Integer::sum) > perMinute) refuse(minute, action);
         return () -> counts.computeIfPresent(counted, (k, n) -> n - 1);
     }
 
@@ -76,7 +121,7 @@ public class AttemptLimiter {
         void succeeded();
     }
 
-    /** Newest first. */
+    /** Newest first. Refusals by this replica only. */
     public List<Refusals> recentRefusals() {
         synchronized (refusals) {
             return new ArrayList<>(refusals.values()).reversed();

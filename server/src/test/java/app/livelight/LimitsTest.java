@@ -75,12 +75,15 @@ class LimitsTest extends ServerTest {
     @Test
     void countersCannotFillTheMemory() {
         Map<?, ?> counts = (Map<?, ?>) ReflectionTestUtils.getField(limiter, "counts");
+        // The current minute: older ones are forgotten in the background.
+        long minute = clock.millis() / 60_000;
         try {
-            for (int i = 0; i < 110_000; i++) limiter.begin("flood", "address " + i, Integer.MAX_VALUE);
+            for (int i = 0; i < 110_000; i++) ReflectionTestUtils.invokeMethod(limiter, "beginLocally", minute, "flood", "address " + i, Integer.MAX_VALUE);
             assertThat(counts.size()).isLessThanOrEqualTo(100_100);
             // A full table must not switch the limits off for somebody new.
-            for (int i = 0; i < 10; i++) limiter.begin("guess", "newcomer " + i, 10);
-            assertThatThrownBy(() -> limiter.begin("guess", "another newcomer", 10)).isInstanceOf(Rejection.class);
+            // This is the count each replica keeps while Redis is unreachable.
+            for (int i = 0; i < 10; i++) ReflectionTestUtils.invokeMethod(limiter, "beginLocally", minute, "guess", "newcomer " + i, 10);
+            assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(limiter, "beginLocally", minute, "guess", "another newcomer", 10)).isInstanceOf(Rejection.class);
         } finally {
             counts.clear();
         }
@@ -143,6 +146,8 @@ class LimitsTest extends ServerTest {
         jdbc.sql("UPDATE rooms SET expires_at = now() - interval '1 day' WHERE code = ?").param(old.code).update();
         jdbc.sql("INSERT INTO account_codes VALUES ('expired', null, now() - interval '1 day'), ('valid', null, now() + interval '3650 days') ON CONFLICT DO NOTHING").update();
         jdbc.sql("INSERT INTO audit_log (at, actor, action) VALUES (now() - interval '9999 days', 'x', 'ancient')").update();
+        // Whichever replica claimed the hourly clean-up already did it; this one may go now.
+        jdbc.sql("UPDATE jobs SET next_run_at = '-infinity'").update();
         ReflectionTestUtils.invokeMethod(context.getBean("roomService"), "deleteExpired");
         assertThat(jdbc.sql("SELECT code FROM rooms WHERE code IN (?, ?)").param(old.code).param(fresh.code).query(String.class).list()).containsExactly(fresh.code);
         assertThat(jdbc.sql("SELECT code_hash FROM account_codes WHERE code_hash IN ('expired', 'valid')").query(String.class).list()).containsExactly("valid");
