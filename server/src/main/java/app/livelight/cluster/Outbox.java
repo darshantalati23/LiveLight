@@ -53,9 +53,13 @@ public class Outbox implements SmartLifecycle {
     private final Counter sent;
     private final Counter failures;
     private volatile Thread relay;
+    /** Off only in a test that needs a replica whose notes are left for the others to send. */
+    private final boolean relaying;
 
     Outbox(JdbcClient jdbc, Bus bus, MeterRegistry meters, @Value("${livelight.outbox.lease-ms:10000}") long leaseMs,
-           @Value("${livelight.test.crash-after-send:false}") boolean crashAfterSend) {
+           @Value("${livelight.test.crash-after-send:false}") boolean crashAfterSend,
+           @Value("${livelight.outbox.relay:true}") boolean relaying) {
+        this.relaying = relaying;
         this.jdbc = jdbc;
         this.bus = bus;
         this.lease = Duration.ofMillis(leaseMs);
@@ -190,6 +194,7 @@ public class Outbox implements SmartLifecycle {
 
     @Override
     public void start() {
+        if (!relaying) return;
         relay = Thread.ofVirtual().name("outbox-relay").start(this::relayLoop);
     }
 
