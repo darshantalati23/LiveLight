@@ -53,6 +53,7 @@ public class Outbox implements SmartLifecycle {
     private final Counter sent;
     private final Counter failures;
     private volatile Thread relay;
+    private volatile boolean stopping;
     /** Off only in a test that needs a replica whose notes are left for the others to send. */
     private final boolean relaying;
 
@@ -128,16 +129,22 @@ public class Outbox implements SmartLifecycle {
                 .query((rs, i) -> new Claimed(rs.getLong("id"), rs.getObject("room_id", UUID.class), rs.getLong("room_version"), rs.getString("kind")))
                 .list();
         List<Long> done = new ArrayList<>();
-        for (Claimed c : batch) {
+        for (int i = 0; i < batch.size(); i++) {
+            Claimed c = batch.get(i);
             try {
-                bus.send(Notice.room(c.roomId(), c.version(), c.kind().equals("ACCESS"), bus.me()));
+                // Every replica subscribes, this one included. Nobody hearing it means nobody would ever know.
+                if (bus.send(Notice.room(c.roomId(), c.version(), c.kind().equals("ACCESS"), bus.me())) == 0)
+                    throw new IllegalStateException("no replica is subscribed yet");
                 done.add(c.id());
                 sent.increment();
                 if (crashAfterSend) Runtime.getRuntime().halt(70);
             } catch (RuntimeException e) {
                 failures.increment();
-                // Stays claimed for the lease, then any relay tries again: a growing gap would only delay a recovered Redis.
-                jdbc.sql("UPDATE outbox SET last_error = ? WHERE id = ?").param(e.toString()).param(c.id()).update();
+                // This note and the rest of the batch are offered again in a second, to any relay,
+                // rather than when the claim runs out. A growing gap would only delay a recovered Redis.
+                Long[] unsent = batch.subList(i, batch.size()).stream().map(Claimed::id).toArray(Long[]::new);
+                jdbc.sql("UPDATE outbox SET available_at = clock_timestamp() + interval '1 second', last_error = CASE WHEN id = ? THEN ? ELSE last_error END WHERE id = ANY(?)")
+                        .param(c.id()).param(e.toString()).param(unsent).update();
                 log.warn("Could not send room {} version {} to Redis: {}", c.roomId(), c.version(), e.toString());
                 break;
             }
@@ -147,7 +154,8 @@ public class Outbox implements SmartLifecycle {
     }
 
     private void relayLoop() {
-        while (!Thread.currentThread().isInterrupted()) {
+        // stopping is checked too, in case a database call swallowed the interrupt.
+        while (!stopping && !Thread.currentThread().isInterrupted()) {
             try {
                 // A full batch means more may be waiting; otherwise wait for a local commit or look again shortly,
                 // since another replica may have written notes and died before sending them.
@@ -157,9 +165,10 @@ public class Outbox implements SmartLifecycle {
                 }
             } catch (InterruptedException e) {
                 return;
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
+                // Whatever went wrong, this relay keeps trying: stopping silently would leave its notes to the others.
                 failures.increment();
-                log.warn("Outbox relay could not reach the database: {}", e.toString());
+                log.warn("Outbox relay failed: {}", e.toString());
                 try {
                     Thread.sleep(1_000);
                 } catch (InterruptedException stop) {
@@ -195,11 +204,13 @@ public class Outbox implements SmartLifecycle {
     @Override
     public void start() {
         if (!relaying) return;
+        stopping = false;
         relay = Thread.ofVirtual().name("outbox-relay").start(this::relayLoop);
     }
 
     @Override
     public void stop() {
+        stopping = true;
         Thread running = relay;
         relay = null;
         if (running != null) running.interrupt();
