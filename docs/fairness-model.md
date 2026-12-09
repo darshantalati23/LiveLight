@@ -13,3 +13,9 @@ So:
 - Times on the desk say when the server handled the press. They are not reaction times.
 
 In Classic and Rebound a void attempt can be reopened. Rebound keeps exclusions from earlier incorrect answers and passes. Ranked keeps the captured order even after reconnect, and a void ends the queue.
+
+## With several replicas
+
+The rule does not change: the first eligible press to win the room's row lock in PostgreSQL is accepted, whichever replica carried it. Presses that reach different replicas travel different paths: another nginx connection, another JVM, another place in a queue for a database connection. So neither the physical order of presses nor the order in which they reached the building is promised. Each replica also queues one room's commands in memory before they take a connection; that orders presses within a replica, not across replicas.
+
+Deadlines are the database's time on every replica ([ADR 29](adr/0029-database-time-and-background-jobs.md)), so a replica whose own clock is wrong neither cuts a question short nor lets a late press in. `ClusterTest` checks this with clocks four seconds fast and four seconds slow.

@@ -2,9 +2,9 @@
 
 A browser-based buzzer and scoreboard for quizzes and live competitions. Phones are the buzzers; the host runs the desk; a projector shows the room what is happening.
 
-The server decides who was first, inside a PostgreSQL transaction. Scores survive a restart, and a phone that drops out comes back to the right state.
+The server decides who was first, inside a PostgreSQL transaction. Scores survive a restart, and a phone that drops out comes back to the right state. The server can run as several identical replicas behind one nginx; a replica that crashes takes nothing with it.
 
-Java 21, Spring Boot, PostgreSQL, WebSocket, React, TypeScript.
+Java 21, Spring Boot, PostgreSQL, Redis, WebSocket, React, TypeScript.
 
 ## Run everything
 
@@ -16,13 +16,15 @@ docker compose up --build --wait
 
 Open http://localhost:8000. Phones on the same Wi-Fi use `http://<this computer's address>:8000`. Data is kept in a Docker volume. To change ports or the password, copy `.env.example` to `.env` first.
 
+Three server replicas instead of one: `SERVER_REPLICAS=3 docker compose up --build --wait` (in PowerShell, `$env:SERVER_REPLICAS=3` first). How it works, and how to kill one and watch the rest carry on: [deployment](docs/deployment.md#one-replica-or-three).
+
 Anyone can create an account on a local copy. For the administrator console, set `LIVELIGHT_ADMIN_SETUP_CODE` in `.env` (20 characters or more), start again, and use it once at `/account/admin-setup`.
 
 To put LiveLight on the internet, follow [docs/deployment.md](docs/deployment.md). There is no hosted copy yet.
 
 ## Run it for development
 
-Needs Java 21, Node 22.12 or newer, and PostgreSQL. `docker compose up db --wait` starts one on port 5433.
+Needs Java 21, Node 22.12 or newer, PostgreSQL and Redis. `docker compose up db --wait` starts PostgreSQL on port 5433; for Redis, `docker run -d -p 127.0.0.1:6379:6379 redis:8-alpine`. Without Redis the server still works on its own, saying on every screen that updates may lag.
 
 ```bash
 cd server
@@ -46,6 +48,10 @@ Migrations are in `server/src/main/resources/db/migration`. Flyway applies new o
 | Variable | Default | |
 |---|---|---|
 | `LIVELIGHT_DB_URL`, `_DB_USER`, `_DB_PASSWORD` | local `livelight`, no password | PostgreSQL |
+| `LIVELIGHT_REDIS_URL` | `redis://localhost:6379` | Redis |
+| `LIVELIGHT_DB_POOL` | 10 | Database connections per replica |
+| `LIVELIGHT_REPLICAS` | 1 | How many replicas share the limits while Redis is down |
+| `LIVELIGHT_INSTANCE` | the host name | This replica's name in logs and the console |
 | `PORT` | 8080 | |
 | `LIVELIGHT_SECURE_COOKIES` | `true` | `false` only for plain HTTP |
 | `LIVELIGHT_ALLOWED_ORIGINS` | empty | Extra page origins, comma-separated |
@@ -75,6 +81,7 @@ Migrations are in `server/src/main/resources/db/migration`. Flyway applies new o
 | Reports, replay, CSV and JSON downloads | Yes | Yes |
 | Administrator console, settings, suspension, audit history | Yes | Sample data |
 | Design lab, failure scenarios, simulated players | No | Yes |
+| Several server replicas, shared presence and limits, recovery through another replica | Yes | No |
 | Rapid-fire and reaction-time modes | No | Concepts |
 
 `cd web && npm run demo` runs the demonstration: a simulation inside the browser, with no server. It is a separate build. The live app contains none of it and never falls back to it. There, each tab is a player, `QUEST` is a ready-made room, and `/dev/scenarios` fakes failures.
@@ -103,6 +110,7 @@ Browser tests, databases and what each test proves: [docs/testing.md](docs/testi
 server/   Spring Boot, one package per responsibility
 web/      React app; services/live is the real client, services/mock the simulation
 deploy/   hosted staging: HTTPS, backup, restore, check
+bench/    a small measurement of one replica against three
 docs/     how it works and why
 ```
 

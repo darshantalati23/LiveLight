@@ -18,6 +18,46 @@ flowchart LR
 
 Only ports 80 and 443 are open. Nothing outside the machine can reach nginx, the server or the database directly.
 
+## One replica or three
+
+The same Compose file runs one server replica or several, on your own machine or the hosted one. Redis is always there; with one replica it is barely used.
+
+```powershell
+docker compose up --build --wait
+```
+
+```powershell
+$env:SERVER_REPLICAS = 3; docker compose up --build --wait
+```
+
+In Git Bash or on Linux: `SERVER_REPLICAS=3 docker compose up --build --wait`. Or put `SERVER_REPLICAS=3` in `.env`. nginx finds the replicas by itself and spreads requests and live connections over them, with no sticky sessions ([ADR 24](adr/0024-no-sticky-sessions.md)).
+
+**Watching it work.**
+- `docker compose ps` lists `server-1` to `server-3`. Each replica names itself after its container id in its logs: `docker compose logs -f server`.
+- The administrator console's overview lists every replica it hears, with its own count of live screens, and says whether this replica hears Redis.
+- To see which replica each screen uses, start with `LIVELIGHT_DIAGNOSTICS=true` as well. Live messages then carry `"instance"`, visible in the browser's developer tools under Network, WS. For testing only.
+
+**Kill one and watch the others carry on.** Use a separate project, so your own data stays out of it:
+
+```powershell
+$env:COMPOSE_PROJECT_NAME = "livelight-try"; $env:WEB_PORT = 18000; $env:DB_PORT = 15433; $env:SERVER_REPLICAS = 3
+docker compose up --build --wait
+```
+
+Open http://localhost:18000, host an event and join from a few private windows. Then:
+
+```powershell
+docker kill livelight-try-server-2
+```
+
+Screens that were on server-2 show "Reconnecting", then come back through another replica as the same person, usually within a few seconds. Bring it back with `docker compose up -d --wait`. To try Redis failing, run `docker pause livelight-try-redis-1`: screens say updates may lag and everything still works. Then `docker unpause livelight-try-redis-1`. When finished, `docker compose down -v` removes that project and its database. Only use `-v` with this practice project.
+
+**What three replicas on one machine are not.** They survive a crashed process, not a lost machine. PostgreSQL, Redis and nginx are single. Failure by failure: [architecture](architecture.md#failure-matrix).
+
+**Database connections.** Each replica keeps a pool of `LIVELIGHT_DB_POOL` (10). PostgreSQL allows 100. Keep `SERVER_REPLICAS × LIVELIGHT_DB_POOL` well under that ([ADR 30](adr/0030-connection-budget.md)).
+
+**Updating several replicas.** `docker compose up -d --build` replaces them; screens reconnect within seconds. Replicas started together migrate the database once. Going back to an older image does not undo a migration: see [Going back](#going-back).
+
 ## Where to host it
 
 LiveLight needs a process that never sleeps, long WebSocket connections and a database that stays. Prices were read on 8 December 2026 and change often, so check them again.
@@ -94,6 +134,8 @@ There is no default account or password anywhere in the code.
 | `LIVELIGHT_REGISTRATION` | `invite` | `open`, `invite` or `closed`. The console overrides it |
 | `LIVELIGHT_GUEST_ROOMS` | `false` | Rooms without an account. The console overrides it |
 | `LIVELIGHT_VERSION` | set by `update.sh` | Shown in the console |
+| `SERVER_REPLICAS` | 1 | Server processes. Hosted staging on a two-core machine is best with 1 |
+| `LIVELIGHT_DB_POOL` | 10 | Database connections per replica |
 
 `deploy/compose.yaml` fixes the rest: secure cookies, no extra origins, 2 GB for the server, and logs limited to 50 MB per container. Compose refuses to start if a required value is missing.
 
@@ -144,10 +186,11 @@ To restore, run `sh deploy/restore.sh backups/<file>.dump`. It loads the copy be
 | Pages load but screens keep reconnecting | Something between the phone and the server blocks WebSocket. Try mobile data |
 | "Too many tries" for everyone | `docker compose logs web` should show different visitor addresses. If all are the same, see the IPv6 note above |
 | Nobody can create a room | Console, Settings: maintenance, guest rooms, room limit |
+| Screens say "updates may lag" | Redis is unreachable: `docker compose ps redis`, `docker compose logs redis`. Nothing is lost meanwhile |
 
 ## Limits of this setup
 
-- One machine. A restart interrupts everyone for a few seconds, and losing the machine means restoring a backup.
+- One machine. A restart interrupts everyone for a few seconds, and losing the machine means restoring a backup. Several replicas on it protect against a crashed process only.
 - nginx keeps its standard limit of 1,024 connections per core, and each live screen uses two. That is about 1,000 screens on two cores.
 - Not load-tested on this hardware.
 - The server signs in to PostgreSQL as its owner. The database answers only to the server.

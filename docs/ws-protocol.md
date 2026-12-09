@@ -66,8 +66,12 @@ There is no participant id in `buzz` or `ready`: the session says who is pressin
 
 ```json
 { "v": 1, "kind": "event", "type": "room.snapshot", "eventId": "…", "room": "QK7TD",
-  "version": 42, "serverTime": 1765180000100, "causedBy": "9f0c…", "payload": { } }
+  "version": 42, "serverTime": 1765180000100, "causedBy": "9f0c…", "payload": { }, "degraded": false }
 ```
+
+`degraded: true` means the replica sending this cannot hear the others through Redis. The state is still correct and every command is still decided in PostgreSQL, but changes made through another replica may arrive up to a second late. Screens say so. `instance`, the replica's name, is added only when the server runs with `LIVELIGHT_DIAGNOSTICS=true`, for tests.
+
+`serverTime` is the database's clock, as every replica reads it ([ADR 29](adr/0029-database-time-and-background-jobs.md)), so it does not jump when a client reconnects to another replica.
 
 `version` rises by one with each committed change. Several quick changes may arrive as one snapshot. The payload is the host, player or public view.
 
@@ -85,6 +89,12 @@ There is no participant id in `buzz` or `ready`: the session says who is pressin
 | 4408 | Too slow or silent | Reconnects |
 | 4429 | Too many connections for this session, room or server | Reconnects |
 | Other | Network or restart | Reconnects |
+
+## Several replicas
+
+A socket stays on the replica that accepted it. After a drop, the client reconnects through nginx to any replica; sessions are checked in PostgreSQL, so it does not matter which. There is no resume message: the first snapshot on every connection is the room's full current state, read from the database, so a client cannot be left behind by a notice it missed ([ADR 25](adr/0025-reconcile-from-snapshots.md)). Versions only rise, because every replica reads the same database.
+
+A replica sends a screen each version at most once. When a session ends, any message still waiting for that socket is discarded before the close (4401). The same applies when a co-host loses a permission that hides scores.
 
 ## Client rules
 

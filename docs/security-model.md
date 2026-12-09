@@ -71,7 +71,27 @@ A hall full of phones often shares one address, so limits per address are genero
 | Reports and downloads | 30 each per organiser, three at a time in all |
 | Replay moments | 300 per organiser |
 
-Also 40 commands in 10 seconds per connection; 10 connections per session, 300 public ones per room, 5,000 in all with the last 1,000 kept for players; 64 KB per request and 24 KB per message. Counters are in memory and have a size limit; when it is reached, newcomers share one count per action. An IPv6 network (/64) counts as one address. nginx adds 100 API calls a second per address, with bursts of 3,000.
+Also 40 commands in 10 seconds per connection; 10 connections per session, 300 public ones per room, 5,000 in all with the last 1,000 kept for players; 64 KB per request and 24 KB per message.
+
+**With several replicas** ([ADR 28](adr/0028-shared-rate-limits.md)):
+
+| Limit | Counted |
+|---|---|
+| Every limit in the table above | Across all replicas, in Redis. Each key expires after two minutes |
+| The same, while Redis is unreachable | By each replica alone, at its share of the limit (`LIVELIGHT_REPLICAS`), rounded up |
+| Public screens per room | Across replicas, from presence; approximate |
+| Commands per connection, connections per session, 5,000 sockets | Per replica: they protect that process |
+| Reports at once | Three per replica |
+| Room capacity, running rooms, co-hosts | Exactly, in PostgreSQL |
+
+Each replica's local fallback has a size limit; when it is reached, newcomers share one count per action. An IPv6 network (/64) counts as one address. nginx adds 100 API calls a second per address, with bursts of 3,000.
+
+## Several replicas
+
+- Redis carries room ids, versions, random socket ids, participant ids and hashed limit keys. Never a token, a password, an email, an address or any room content.
+- A replica never takes a privilege from Redis. A notice only makes it read PostgreSQL again.
+- Ending access writes an outbox note in the same transaction. Each replica checks its sockets in that room when the note arrives, before every broadcast, and every 30 seconds whatever happens. A revoked socket's waiting messages are discarded ([ADR 27](adr/0027-revocation-across-replicas.md)).
+- Redis has no password in Compose because it is reachable only on Docker's private network; in hosted staging it is on the internal network with the database.
 
 ## In the browser
 
@@ -86,7 +106,7 @@ nginx sends a Content-Security-Policy that allows only LiveLight's own files, an
 | Saved rooms | 180 days after the last change, or until the owner deletes them |
 | Email, name, password hash | Until the account is deleted. Deleting it deletes its rooms |
 | Audit history: names, room codes, actions | 1 year |
-| Addresses | In memory for a minute for limits. In nginx logs until they rotate at 50 MB |
+| Addresses | Hashed, in Redis for two minutes, for limits. In nginx logs until they rotate at 50 MB |
 | Backups | 14 days on the machine, so deleted data can last that much longer |
 
 No tracking, advertising or email. The same facts are shown to visitors at `/privacy`.
@@ -98,6 +118,8 @@ No tracking, advertising or email. The same facts are shown to visitors at `/pri
 - If the reply to a join is lost, the name is taken and the player must use another; the host can remove the ghost.
 - Anyone with the code can see the public view while spectators are on, even if the room has a passcode.
 - The limits stop accidents and simple abuse, not a distributed attack.
+- While Redis is down, each replica counts limits on its own share, so the limits are stricter, not looser, until it returns.
+- Presence can say someone is connected for up to 20 seconds after their replica died. It decides nothing.
 - People who share an address, or who know an organiser's email, can use up some tries for a minute at a time. Anyone already signed in is unaffected.
 - Emails are not verified and there is no second factor. Whoever runs the site hands out invitations and resets, and must be sure who is asking.
 - Registration says when an email is already in use. With invitations on, only an invited person can see that.

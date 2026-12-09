@@ -33,10 +33,16 @@ LiveLight turns phones into buzzers for quizzes. A host runs the desk, players p
 - Reports and replay come from stored results. Looking at them changes nothing.
 - Reusing an event copies its setup, never its people, scores or passcode.
 
+## Running it
+
+- One server process, or several identical replicas behind one nginx, with no sticky sessions. PostgreSQL decides everything; Redis carries notices between replicas, presence and shared limits.
+- A crashed replica loses nothing committed; its screens reconnect through another as the same people.
+- Without Redis, everything still works, and screens say updates may lag. Without PostgreSQL, nothing is decided.
+
 ## Demonstration only
 
 The design lab, simulated players and failure scenarios.
 
 ## Not built
 
-Email, account transfer, several owners for one event, Redis, several server instances, a transactional outbox, load benchmarks, rapid-fire, reaction time, multiple choice, knockout, native apps, payments.
+Email, account transfer, several owners for one event, high availability across machines, formal load benchmarks, rapid-fire, reaction time, multiple choice, knockout, native apps, payments.
