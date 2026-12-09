@@ -16,6 +16,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import app.livelight.support.Live.Ack;
@@ -56,8 +57,28 @@ public abstract class ServerTest {
         return new Db(container.getJdbcUrl(), container.getUsername(), container.getPassword());
     }
 
+    /** Redis for notices, presence and limits: LIVELIGHT_TEST_REDIS_URL if set, otherwise a throwaway container. Emptied first. */
+    protected static final String REDIS = redis();
+
+    private static String redis() {
+        String url = System.getenv("LIVELIGHT_TEST_REDIS_URL");
+        if (url == null) {
+            var container = new GenericContainer<>("redis:8-alpine").withExposedPorts(6379);
+            container.start();
+            url = "redis://" + container.getHost() + ":" + container.getMappedPort(6379);
+        }
+        var client = io.lettuce.core.RedisClient.create(url);
+        try (var connection = client.connect()) {
+            connection.sync().flushall();
+        } finally {
+            client.shutdown();
+        }
+        return url;
+    }
+
     @DynamicPropertySource
     static void useDatabase(DynamicPropertyRegistry registry) {
+        registry.add("spring.data.redis.url", () -> REDIS);
         registry.add("spring.datasource.url", DB::url);
         registry.add("spring.datasource.username", DB::user);
         registry.add("spring.datasource.password", DB::password);

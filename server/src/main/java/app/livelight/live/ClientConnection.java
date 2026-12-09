@@ -2,6 +2,7 @@ package app.livelight.live;
 
 import java.io.IOException;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 
 import org.springframework.web.socket.CloseStatus;
@@ -9,6 +10,8 @@ import org.springframework.web.socket.PingMessage;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketMessage;
 import org.springframework.web.socket.WebSocketSession;
+
+import app.livelight.cluster.Presence;
 
 /**
  * One open socket. Messages go into an outbox that a dedicated virtual thread
@@ -24,6 +27,10 @@ class ClientConnection {
     private static final long WINDOW_MS = 10_000;
 
     final LiveAccess.Grant grant;
+    /** Names this socket in presence. Random and short: it identifies nothing outside this process. */
+    final String id = UUID.randomUUID().toString().substring(0, 13);
+    /** What this socket was last sent, so a notice that arrives twice is not sent twice. Written only by the room's sender. */
+    volatile String shown;
     private final WebSocketSession socket;
     private final BlockingQueue<WebSocketMessage<?>> outbox = new ArrayBlockingQueue<>(OUTBOX_SIZE);
     private final Thread writer;
@@ -62,6 +69,25 @@ class ClientConnection {
             commandsInWindow = 0;
         }
         return ++commandsInWindow > COMMANDS_PER_WINDOW;
+    }
+
+    /**
+     * Access has ended. Messages still waiting in the outbox are thrown away before the
+     * close, so nothing private is sent afterwards. One already being written cannot be
+     * recalled: that is the only state that can still arrive after a revocation.
+     */
+    void revoke(CloseStatus status) {
+        outbox.clear();
+        close(status);
+    }
+
+    Presence.Kind presenceKind() {
+        return switch (grant.audience()) {
+            case HOST -> Presence.Kind.HOST;
+            case COHOST -> Presence.Kind.COHOST;
+            case PARTICIPANT -> Presence.Kind.PLAYER;
+            case DISPLAY, SPECTATOR -> grant.organisers() ? Presence.Kind.ORGANISER_SCREEN : Presence.Kind.PUBLIC;
+        };
     }
 
     /** Closing can wait on a stuck write, so it happens on a thread of its own. */
