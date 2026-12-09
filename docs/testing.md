@@ -128,6 +128,10 @@ Not a benchmark: one machine, short runs, both clients and servers on it. Their 
 | 3, first | independent | 54 / 163 / 201 | 17 / 39 / 48 | 90 of 90 | 0 | | |
 | 3, second, just restarted | contested | 334 / 652 / 974 | 33 / 54 / 60 | 15 of 15 | 0 | 31 | 2 |
 | 3, second, just restarted | independent | 76 / 354 / 653 | 25 / 104 / 136 | 90 of 90 | 0 | | |
+| 3, after the review fixes | contested | 267 / 544 / 678 | 33 / 51 / 58 | 15 of 15 | 0 | 31 | 2 |
+| 3, after the review fixes | independent | 53 / 228 / 485 | 17 / 68 / 111 | 90 of 90 | 0 | | |
+
+The first six runs were measured before the independent review's fixes (presence leases, skipping a hanging Redis), the last two after them.
 
 "Most DB connections" counts every client connection to PostgreSQL, the sampler's own included: each replica's pool opens all its connections at start.
 
@@ -138,6 +142,7 @@ Not a benchmark: one machine, short runs, both clients and servers on it. Their 
 | 1 | 10 | 0.75 s | 3.3 s |
 | 2 | 10 | 0.76 s | 2.7 s |
 | 3 | 10 | 2.6 s | 4.6 s |
+| 4, after the review fixes | 10 | 0.69 s | 3.2 s |
 
 **What this says.**
 - Three replicas made nothing faster here, and nobody should expect them to. Every press for one room still waits for that room's row lock in one database, and all the replicas share one machine's CPUs.
