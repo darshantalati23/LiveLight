@@ -292,10 +292,11 @@ What happens on one machine running Compose. The tests named here are in [testin
 
 | Failure | Keeps working | Degrades | Preserved | Recovery |
 |---|---|---|---|---|
-| One replica crashes | Every screen on the other replicas, every command | Its screens drop; its players show as gone within about 20 s | Everything committed | Screens reconnect through nginx, measured in 0.7 to 4.6 s; the outbox notes it wrote are sent by other relays (`ClusterTest`, cluster browser test) |
+| One replica crashes | Every screen on the other replicas, every command | Its screens drop; its players show as gone within about 20 s, once their presence lease runs out | Everything committed | Screens reconnect through nginx, measured in 0.7 to 4.6 s; the outbox notes it wrote are sent by other relays (`ClusterTest`, cluster browser test) |
 | Relay dies after sending, before deleting | Everything | Nothing visible | Everything | The note is sent again after 10 s; screens ignore the repeat |
-| Redis down or unreachable | Commands, arbitration, scores, sessions, joining | Screens say "updates may lag"; changes through other replicas arrive within about a second; presence shows only each replica's own sockets; limits counted per replica at their share | Everything | Heartbeat heard again, every room re-sent, presence rewritten, waiting notes sent |
-| A notice lost on the way | Everything | That room's screens on one replica may lag up to 5 s | Everything | Reconciliation |
+| Redis down, unreachable or hanging | Commands, arbitration, scores, sessions, joining. After the first failed call, each replica skips Redis for five seconds at a time instead of waiting for timeouts | Within 6 to 8 s screens say "updates may lag"; until then changes through other replicas arrive within 5 s, afterwards within about a second; presence shows only each replica's own sockets; limits counted per replica at their share | Everything | Heartbeat heard again, every room re-sent, presence confirmed again, waiting notes sent within a second |
+| Redis cut off without its connections closing (a network partition) | As above | As above, possibly until TCP gives the connection up, because nothing is sent on a subscription | Everything | As above, once the connection is replaced. Not tested |
+| A notice lost on the way | Everything | That room's screens on one replica may lag up to 5 s | Everything | Reconciliation compares versions, and presence, every 5 s |
 | PostgreSQL down | Open sockets and their last state | Every command refused with SERVICE_UNAVAILABLE; nothing decided from memory or Redis | Everything committed before | Pool reconnects; a client unsure of a result resends with the same id |
 | nginx down | Nothing from outside | Everything | Everything | Restart it; screens reconnect |
 | The machine | Nothing | Everything | Database volume | Restart, or restore a backup on a new machine |
@@ -306,7 +307,7 @@ What happens on one machine running Compose. The tests named here are in [testin
 
 - **Decisions are linearizable per room.** Every change to a room takes its row lock, whichever replica handles it, so changes to one room happen in one order.
 - **Snapshots are consistent.** Each is read in one REPEATABLE READ transaction, so a version always matches the data sent with it.
-- **Screens converge.** Every screen eventually shows the latest committed version: within milliseconds on its own replica, usually within tens of milliseconds elsewhere, and within 5 seconds (1 s while degraded) in the worst case.
+- **Screens converge.** Every screen eventually shows the latest committed version: within milliseconds on its own replica, usually within tens of milliseconds elsewhere, and within 5 seconds (1 s once degraded) in the worst case.
 - **Delivery to Redis is at least once.** Change and note commit together; a note may be sent more than once. Delivery to screens is neither exactly once nor guaranteed per message; the guarantee is about the state they converge to.
 - **Fairness is unchanged:** the first eligible press to win the row lock wins ([fairness](fairness-model.md)). Presses through different replicas take different paths, so neither physical order nor global arrival order is promised.
 
@@ -316,7 +317,7 @@ What happens on one machine running Compose. The tests named here are in [testin
 2. Asha presses. Her phone sends `buzz` with the attempt id over its socket to A.
 3. A queues the command behind any others for that room in its own memory, so a crowded room uses one connection, then opens a transaction.
 4. `SELECT … FOR UPDATE` locks the room row. If B were handling a press for the same room, A waits here.
-5. A reads the time (the database's, [ADR 29](adr/0029-database-time-and-background-jobs.md)), checks Asha's session in PostgreSQL, looks up whether this command id was already handled, checks the deadline and eligibility, and runs `UPDATE attempts … WHERE status = 'ARMED'`. One row updated means Asha won.
+5. A reads the time (the database's, [ADR 28](adr/0028-database-time-and-background-jobs.md)), checks Asha's session in PostgreSQL, looks up whether this command id was already handled, checks the deadline and eligibility, and runs `UPDATE attempts … WHERE status = 'ARMED'`. One row updated means Asha won.
 6. Still in the same transaction: the buzz row, the room's version raised to 42, a history event, the remembered result and an outbox note for version 42. Then COMMIT.
 7. A acknowledges Asha: accepted, version 42. Right after, A sends its own screens the new state.
 8. A's relay claims the note, sends "room R is at 42" to Redis and deletes the note.

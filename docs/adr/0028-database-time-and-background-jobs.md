@@ -1,4 +1,4 @@
-# 29. One clock, and background jobs any replica can run
+# 28. One clock, and background jobs any replica can run
 
 **Context.**
 - Deadlines (question timers, answer timers, Ranked capture windows) are decided by whichever replica takes the room lock. Replica clocks can disagree.

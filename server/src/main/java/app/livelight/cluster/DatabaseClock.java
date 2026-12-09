@@ -17,7 +17,7 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 
 /**
- * The time every replica uses: PostgreSQL's clock, read locally. See docs/adr/0029.
+ * The time every replica uses: PostgreSQL's clock, read locally. See docs/adr/0028.
  *
  * Deadlines are decided by whichever replica happens to take the room lock, so all
  * replicas must agree on the time. Asking the database on every command would add a

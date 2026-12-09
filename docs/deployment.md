@@ -35,6 +35,7 @@ In Git Bash or on Linux: `SERVER_REPLICAS=3 docker compose up --build --wait`. O
 **Watching it work.**
 - `docker compose ps` lists `server-1` to `server-3`. Each replica names itself after its container id in its logs: `docker compose logs -f server`.
 - The administrator console's overview lists every replica it hears, with its own count of live screens, and says whether this replica hears Redis.
+- `/healthz` is answered by whichever replica nginx picks. To check each one: `docker compose ps` shows every replica's own health check.
 - To see which replica each screen uses, start with `LIVELIGHT_DIAGNOSTICS=true` as well. Live messages then carry `"instance"`, visible in the browser's developer tools under Network, WS. For testing only.
 
 **Kill one and watch the others carry on.** Use a separate project, so your own data stays out of it:
@@ -56,7 +57,7 @@ Screens that were on server-2 show "Reconnecting", then come back through anothe
 
 **Database connections.** Each replica keeps a pool of `LIVELIGHT_DB_POOL` (10). PostgreSQL allows 100. Keep `SERVER_REPLICAS × LIVELIGHT_DB_POOL` well under that ([ADR 30](adr/0030-connection-budget.md)).
 
-**Updating several replicas.** `docker compose up -d --build` replaces them; screens reconnect within seconds. Replicas started together migrate the database once. Going back to an older image does not undo a migration: see [Going back](#going-back).
+**Updating several replicas.** `docker compose up -d --build` replaces them all at once, so there is a short gap, not a rolling update; screens reconnect within seconds. Replicas started together migrate the database once. Going back to an older image does not undo a migration: see [Going back](#going-back).
 
 ## Where to host it
 
@@ -134,7 +135,7 @@ There is no default account or password anywhere in the code.
 | `LIVELIGHT_REGISTRATION` | `invite` | `open`, `invite` or `closed`. The console overrides it |
 | `LIVELIGHT_GUEST_ROOMS` | `false` | Rooms without an account. The console overrides it |
 | `LIVELIGHT_VERSION` | set by `update.sh` | Shown in the console |
-| `SERVER_REPLICAS` | 1 | Server processes. Hosted staging on a two-core machine is best with 1 |
+| `SERVER_REPLICAS` | 1 | Server processes. Hosted staging on a two-core machine is best with 1. Each may use up to 2 GB there |
 | `LIVELIGHT_DB_POOL` | 10 | Database connections per replica |
 
 `deploy/compose.yaml` fixes the rest: secure cookies, no extra origins, 2 GB for the server, and logs limited to 50 MB per container. Compose refuses to start if a required value is missing.

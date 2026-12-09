@@ -52,7 +52,7 @@ erDiagram
 | Table | Holds | Kept |
 |---|---|---|
 | `outbox` | "Room R is at version V" notes, written in the change's transaction, sent to Redis by a relay ([ADR 22](adr/0022-transactional-outbox.md)) | Until sent; at most a day if Redis never comes back |
-| `jobs` | When each background job may next run, so one replica at a time runs it ([ADR 29](adr/0029-database-time-and-background-jobs.md)) | One row per job |
+| `jobs` | When each background job may next run, so one replica at a time runs it ([ADR 28](adr/0028-database-time-and-background-jobs.md)) | One row per job |
 
 `outbox` has no foreign key to `rooms`: a note about a deleted room must still go out. `outbox (available_at, id)` serves the relay's `FOR UPDATE SKIP LOCKED` claim.
 

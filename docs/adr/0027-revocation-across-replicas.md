@@ -16,7 +16,9 @@
 
 **Consequences.**
 - A lost notice cannot leave a revoked socket receiving private data: the next state sent to it is checked first, and the 30-second check closes it even if nothing happens.
-- Messages already waiting in a socket's queue are thrown away on revocation. One already being written cannot be recalled, and that is the only in-flight boundary.
+- On revocation, a socket's waiting messages are thrown away and it accepts no new ones, even from a broadcast that checked the session a moment earlier. One message already being written cannot be recalled, and that is the only in-flight boundary.
+- A co-host who loses a permission, but not access, is sent a reduced view next; messages already queued for them still arrive.
+- Sockets without a session (projectors and spectators) are not revalidated. A projector opened with an organiser's cookie keeps the public view after that organiser's access ends, and spectator screens stay open if spectators are switched off. Both see only what any spectator could. This predates phase 4.
 - Redis is never trusted with privileges.
 
 **Reconsider when** revocation must be instant without any database read.

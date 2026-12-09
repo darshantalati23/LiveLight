@@ -8,4 +8,4 @@
 
 **Consequences.** A hall can join at once while guessing stays slow. Someone with many addresses can still make noise, but mostly in one room, because each room queues for one database connection. A restart clears the counters.
 
-**Reconsider when** there is more than one server instance. Done in phase 4: [ADR 28](0028-shared-rate-limits.md) shares the counts through Redis.
+**Reconsider when** there is more than one server instance. Done in phase 4: [ADR 29](0029-shared-rate-limits.md) shares the counts through Redis.

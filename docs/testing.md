@@ -46,7 +46,9 @@ The browser tests start the real server jar (`./mvnw package -DskipTests` first)
 | Live Ranked order and exclusive deadline, Rebound team exclusions, team policies, qualification and stage-local reversals | `AdvancedCompetitionTest` |
 | 50 simultaneous team members in Classic and Ranked, in addition to the five individual trials | `ArbitrationTest` |
 | Flyway upgrades a V1 room with a resolved attempt, score and reversal to V2, V3 and V4, in a separate schema | `CompetitionMigrationTest` |
-| Limits shared through Redis, and each replica's stricter count while Redis is down | `LimitsTest` |
+| Limits shared through Redis, each replica's share while Redis is down, refunds that leave nothing behind | `LimitsTest` |
+| Presence from a replica not yet heard from is kept; unconfirmed entries are ignored, then removed; malformed notices are ignored | `PresenceTest` |
+| A revoked socket is sent nothing, even by a broadcast already under way | `ClientConnectionTest` |
 | Says when its server cannot hear the others; a reconnect to another server shows its full state | `roomConnection.test.ts` |
 | Live Ranked, team Rebound and a three-stage competition across independent contexts | `e2e/live.spec.ts` |
 | A: template to new event. B: guest event claimed, opened elsewhere. C, G, H: crew, simultaneous judging, removal. D, E: team report, downloads, replay. F: suspension | `e2e/events.spec.ts` |
@@ -76,6 +78,7 @@ The suite defaults to Chromium. Run `npx playwright install firefox webkit` and 
 | A change whose replica never sends its notes still reaches everyone, sent by another relay | `aChangeCommittedByAReplicaThatDiesAtOnce…` |
 | A relay killed after sending and before crossing off: the note goes out twice, the screen shows it once | `aRelayThatDiesAfterSendingIsRepeatedHarmlessly` |
 | Without Redis: screens say updates may lag, a change on A reaches B from the database, a removal still closes a desk, the outbox drains afterwards | `withoutRedisEveryReplicaStaysCorrect…` |
+| A Redis that hangs instead of refusing: after the first timeout, joins and presses are answered at once | `aHangingRedisSlowsNothingDown` |
 | Without PostgreSQL: a press is refused and nothing is decided; play resumes afterwards | `withoutPostgresNothingIsDecided…` |
 | Three replicas started together on an empty schema migrate once | `theReplicasStartedTogetherAndMigratedOnce` |
 

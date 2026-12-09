@@ -73,12 +73,12 @@ A hall full of phones often shares one address, so limits per address are genero
 
 Also 40 commands in 10 seconds per connection; 10 connections per session, 300 public ones per room, 5,000 in all with the last 1,000 kept for players; 64 KB per request and 24 KB per message.
 
-**With several replicas** ([ADR 28](adr/0028-shared-rate-limits.md)):
+**With several replicas** ([ADR 29](adr/0029-shared-rate-limits.md)):
 
 | Limit | Counted |
 |---|---|
 | Every limit in the table above | Across all replicas, in Redis. Each key expires after two minutes |
-| The same, while Redis is unreachable | By each replica alone, at its share of the limit (`LIVELIGHT_REPLICAS`), rounded up |
+| The same, while Redis is unreachable | By each replica alone, at its share of the limit (`LIVELIGHT_REPLICAS`), rounded down and at least one |
 | Public screens per room | Across replicas, from presence; approximate |
 | Commands per connection, connections per session, 5,000 sockets | Per replica: they protect that process |
 | Reports at once | Three per replica |
@@ -88,9 +88,11 @@ Each replica's local fallback has a size limit; when it is reached, newcomers sh
 
 ## Several replicas
 
-- Redis carries room ids, versions, random socket ids, participant ids and hashed limit keys. Never a token, a password, an email, an address or any room content.
-- A replica never takes a privilege from Redis. A notice only makes it read PostgreSQL again.
-- Ending access writes an outbox note in the same transaction. Each replica checks its sockets in that room when the note arrives, before every broadcast, and every 30 seconds whatever happens. A revoked socket's waiting messages are discarded ([ADR 27](adr/0027-revocation-across-replicas.md)).
+- Redis carries room ids, versions, replica names, random socket ids, participant ids and limit keys. Never a token, a password or any room content.
+- Limit keys hold a SHA-256 hash of the address or email they count, for two minutes. That keeps them out of plain sight but is not secret: an IPv4 address can be found by hashing every possible one. Redis is reachable only on Docker's private network.
+- Anyone able to publish to Redis could make replicas read the database more, or fake a heartbeat. They could not grant access or change a view: notices only make replicas read PostgreSQL.
+- A replica never takes a privilege from Redis.
+- Ending access writes an outbox note in the same transaction. Each replica checks its sockets in that room when the note arrives, before every broadcast, and every 30 seconds whatever happens. A revoked socket's waiting messages are discarded and nothing new is queued ([ADR 27](adr/0027-revocation-across-replicas.md)).
 - Redis has no password in Compose because it is reachable only on Docker's private network; in hosted staging it is on the internal network with the database.
 
 ## In the browser
@@ -106,7 +108,7 @@ nginx sends a Content-Security-Policy that allows only LiveLight's own files, an
 | Saved rooms | 180 days after the last change, or until the owner deletes them |
 | Email, name, password hash | Until the account is deleted. Deleting it deletes its rooms |
 | Audit history: names, room codes, actions | 1 year |
-| Addresses | Hashed, in Redis for two minutes, for limits. In nginx logs until they rotate at 50 MB |
+| Addresses | As a SHA-256 hash, in Redis for two minutes, for limits. In nginx logs until they rotate at 50 MB |
 | Backups | 14 days on the machine, so deleted data can last that much longer |
 
 No tracking, advertising or email. The same facts are shown to visitors at `/privacy`.
@@ -118,8 +120,9 @@ No tracking, advertising or email. The same facts are shown to visitors at `/pri
 - If the reply to a join is lost, the name is taken and the player must use another; the host can remove the ghost.
 - Anyone with the code can see the public view while spectators are on, even if the room has a passcode.
 - The limits stop accidents and simple abuse, not a distributed attack.
-- While Redis is down, each replica counts limits on its own share, so the limits are stricter, not looser, until it returns.
-- Presence can say someone is connected for up to 20 seconds after their replica died. It decides nothing.
+- While Redis is down, each replica counts limits on its own share, so the limits are stricter, not looser, until it returns. If Redis comes and goes within one minute, up to twice a limit can pass in that minute.
+- Projectors and spectator screens have no session, so they are not closed when an organiser's access ends or spectators are switched off. They only ever see the public view.
+- Presence can say someone is connected for up to 20 seconds after their replica died, or after they left while Redis was unreachable. It decides nothing.
 - People who share an address, or who know an organiser's email, can use up some tries for a minute at a time. Anyone already signed in is unaffected.
 - Emails are not verified and there is no second factor. Whoever runs the site hands out invitations and resets, and must be sure who is asking.
 - Registration says when an email is already in use. With invitations on, only an invited person can see that.
