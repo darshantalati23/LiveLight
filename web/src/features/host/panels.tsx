@@ -1,7 +1,7 @@
 /** The secondary region: everything a host checks without leaving the desk. */
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { Button, buttonClass, Check, CopyButton, Dialog, Field, Segmented, StandingsList } from '../../components/ui'
+import { Button, buttonClass, Check, CopyButton, Dialog, Field, Notice, Segmented, StandingsList } from '../../components/ui'
 import { Scaled } from '../../components/Scaled'
 import {
   activeStage,
@@ -518,3 +518,12 @@ export function OrganizersPanel() {
 
 /** Duration text used by results and reports. */
 export const duration = (from: number | null, to: number | null) => (from && to ? formatClock(to - from) : '—')
+
+/** The server at this desk cannot hear the others (ConnectionState.degraded). Nothing is lost, but changes made elsewhere arrive a little late. */
+export function SlowNotice() {
+  return (
+    <Notice tone="hold" role="status" title="Live updates may lag">
+      Everything you do is still saved at once. Changes made by other screens may take a second to appear here.
+    </Notice>
+  )
+}

@@ -10,6 +10,8 @@ export interface HostContextValue {
   organizer?: Pick<Organizer, 'id' | 'name' | 'role' | 'permissions'>
   can: (permission: Permission) => boolean
   link: Link
+  /** See ConnectionState.degraded. */
+  degraded?: boolean
   /** A command is on its way and has not been acknowledged. */
   busy: boolean
   send: (command: Command) => Promise<boolean>

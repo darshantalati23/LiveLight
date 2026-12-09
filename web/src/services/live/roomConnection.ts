@@ -105,7 +105,7 @@ export function openRoomConnection(code: string, role: LiveRole, secrets: () => 
     if (!first && message.version < version) return
     version = message.version
     failures = 0
-    update({ room: toRoom(message.payload, secrets(), clockOffset), me: message.payload.me?.id ?? null, link: 'online' })
+    update({ room: toRoom(message.payload, secrets(), clockOffset), me: message.payload.me?.id ?? null, link: 'online', degraded: message.degraded === true })
     if (first) {
       for (const [id, p] of pending) {
         p.resent = true

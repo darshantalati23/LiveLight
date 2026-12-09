@@ -87,7 +87,7 @@ export interface WireView {
 
 export type ServerMessage =
   | { kind: 'ack'; commandId: string; status: 'accepted' | 'rejected'; code: RejectionCode | null; detail: string | null; roomVersion: number; serverTime: number }
-  | { kind: 'event'; type: 'room.snapshot'; version: number; serverTime: number; payload: WireView }
+  | { kind: 'event'; type: 'room.snapshot'; version: number; serverTime: number; payload: WireView; degraded?: boolean }
   | { kind: 'heartbeat'; serverTime: number }
   | { kind: 'error'; code: string; detail: string }
 

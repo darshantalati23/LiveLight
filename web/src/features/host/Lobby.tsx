@@ -8,7 +8,7 @@ import { service } from '../../services/hooks'
 import { request, useAccount } from '../../services/live/api'
 import { CrewPanel } from './CrewPanel'
 import { useHost } from './context'
-import { StagesPanel } from './panels'
+import { SlowNotice, StagesPanel } from './panels'
 import { isDemo } from '../../services/mode'
 import { JoinDialog } from './JoinInfo'
 import { PeopleTable, ReadinessLine, TeamsManager } from './People'
@@ -77,7 +77,7 @@ export function SaveToAccount() {
 }
 
 export function Lobby() {
-  const { room, send, can, isHost, link } = useHost()
+  const { room, send, can, isHost, link, degraded } = useHost()
   const [tab, setTab] = useState<'people' | 'teams' | 'stages' | 'crew'>('people')
   const [full, setFull] = useState(false)
   const count = activeParticipants(room).length
@@ -101,6 +101,7 @@ export function Lobby() {
         )}
       </header>
 
+      {link === 'online' && degraded && <SlowNotice />}
       {link !== 'online' && (
         <Notice tone="stop" role="alert" title={link === 'offline' ? 'Connection lost' : 'Recovering the room…'}>
           {link === 'offline' ? 'The room keeps its state. Controls resume when you’re back.' : 'Fetching the latest state.'}

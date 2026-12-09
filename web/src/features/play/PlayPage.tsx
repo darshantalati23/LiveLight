@@ -31,7 +31,7 @@ function beep(frequency: number) {
 
 export function PlayPage() {
   const code = normaliseCode(useParams().code ?? '')
-  const { room, link, me, refused, send } = useConnection(code, 'participant')
+  const { room, link, degraded, me, refused, send } = useConnection(code, 'participant')
   const toast = useToast()
   const [pending, setPending] = useState(false)
   const [rejection, setRejection] = useState<ViewInput['rejection']>(null)
@@ -114,7 +114,7 @@ export function PlayPage() {
 
   return (
     <main className="phone-page">
-      <ParticipantScreen view={view} onBuzz={buzz} onMore={() => setMore(true)} action={<>{teamPicker}{readyButton}</>} />
+      <ParticipantScreen view={view} slow={degraded} onBuzz={buzz} onMore={() => setMore(true)} action={<>{teamPicker}{readyButton}</>} />
       <Dialog title="Standings & settings" open={more} onClose={() => setMore(false)}>
         <PlayerDetails room={room} me={participant.id} />
         <h3>This phone</h3>

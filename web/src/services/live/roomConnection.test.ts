@@ -92,6 +92,23 @@ describe('link', () => {
     expect(connection.getState().room?.phase).toBe('armed')
   })
 
+  it('says when its server cannot hear the others, and when it can again', () => {
+    goOnline(5)
+    FakeSocket.last.receive({ kind: 'event', type: 'room.snapshot', version: 5, serverTime: Date.now(), payload: view('armed', {}), degraded: true })
+    expect(connection.getState()).toMatchObject({ link: 'online', degraded: true })
+    FakeSocket.last.snapshot(6)
+    expect(connection.getState().degraded).toBe(false)
+  })
+
+  it('reconnecting to another server shows its full state, whatever came before', () => {
+    goOnline(7)
+    FakeSocket.last.onclose?.({ code: 1006 })
+    vi.advanceTimersByTime(500)
+    // Another replica answers with the same version: the first snapshot of a connection always counts.
+    FakeSocket.last.snapshot(7, 'answering')
+    expect(connection.getState()).toMatchObject({ link: 'online', room: { phase: 'answering' } })
+  })
+
   it('stops for good when the server refuses', () => {
     FakeSocket.last.onclose?.({ code: 4401 })
     vi.advanceTimersByTime(60_000)
