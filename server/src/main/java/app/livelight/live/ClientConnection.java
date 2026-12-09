@@ -35,6 +35,8 @@ class ClientConnection {
     private final BlockingQueue<WebSocketMessage<?>> outbox = new ArrayBlockingQueue<>(OUTBOX_SIZE);
     private final Thread writer;
     private volatile long lastHeard = System.currentTimeMillis();
+    /** Set when access ends. From then on nothing is queued or written, whoever tries. */
+    private volatile boolean revoked;
     private long windowStart;
     private int commandsInWindow;
 
@@ -46,11 +48,12 @@ class ClientConnection {
 
     /** Never blocks. A client that cannot keep up is dropped; it recovers by reconnecting. */
     void send(String json) {
+        if (revoked) return;
         if (!outbox.offer(new TextMessage(json))) close(TOO_SLOW);
     }
 
     void ping() {
-        outbox.offer(new PingMessage());
+        if (!revoked) outbox.offer(new PingMessage());
     }
 
     void heard() {
@@ -73,10 +76,12 @@ class ClientConnection {
 
     /**
      * Access has ended. Messages still waiting in the outbox are thrown away before the
-     * close, so nothing private is sent afterwards. One already being written cannot be
-     * recalled: that is the only state that can still arrive after a revocation.
+     * close, and a broadcast already under way cannot add more, so nothing private is sent
+     * afterwards. One already being written cannot be recalled: that is the only state
+     * that can still arrive after a revocation.
      */
     void revoke(CloseStatus status) {
+        revoked = true;
         outbox.clear();
         close(status);
     }
@@ -107,7 +112,10 @@ class ClientConnection {
 
     private void writeOutbox() {
         try {
-            while (true) socket.sendMessage(outbox.take());
+            while (true) {
+                WebSocketMessage<?> next = outbox.take();
+                if (!revoked) socket.sendMessage(next);
+            }
         } catch (InterruptedException e) {
             // The socket closed.
         } catch (IOException | RuntimeException e) {
