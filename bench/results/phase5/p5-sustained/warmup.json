@@ -1,0 +1,88 @@
+{
+  "base": "http://localhost:8000",
+  "startedAt": "2026-12-10T06:20:52.151Z",
+  "workers": 4,
+  "node": "v22.16.0",
+  "correct": true,
+  "results": [
+    {
+      "workload": "contention-10",
+      "mode": "classic",
+      "rooms": 1,
+      "playersPerRoom": 10,
+      "questionsPerRoom": 10,
+      "instances": 1,
+      "seconds": 3.5,
+      "questions": 10,
+      "correct": true,
+      "failedChecks": [],
+      "unexpectedErrors": 0,
+      "errorCodes": {},
+      "committedJudgementsPerSecond": 2.9,
+      "commandsPerSecond": 37.7,
+      "buzzAckMs": {
+        "n": 100,
+        "p50": 92.7,
+        "p95": 160.2,
+        "p99": 202.5,
+        "max": 207.9
+      },
+      "winningBuzzAckMs": {
+        "n": 10,
+        "p50": 24.9,
+        "p95": 74.4,
+        "p99": 74.4,
+        "max": 74.4
+      },
+      "losingBuzzAckMs": {
+        "n": 90,
+        "p50": 98.9,
+        "p95": 169.1,
+        "p99": 207.9,
+        "max": 207.9
+      },
+      "hostAckMs": {
+        "event.start": {
+          "n": 1,
+          "p50": 60,
+          "p95": 60,
+          "p99": 60,
+          "max": 60
+        },
+        "round.arm": {
+          "n": 10,
+          "p50": 27.6,
+          "p95": 206.5,
+          "p99": 206.5,
+          "max": 206.5
+        },
+        "judge": {
+          "n": 10,
+          "p50": 20.9,
+          "p95": 45.1,
+          "p99": 45.1,
+          "max": 45.1
+        },
+        "round.next": {
+          "n": 10,
+          "p50": 19.8,
+          "p95": 40.7,
+          "p99": 40.7,
+          "max": 40.7
+        }
+      },
+      "propagationMs": {
+        "n": 100,
+        "p50": 37.2,
+        "p95": 94.8,
+        "p99": 103.4,
+        "max": 103.6
+      }
+    }
+  ],
+  "database": {
+    "outboxMax": 0,
+    "connectionsMax": 11,
+    "samples": 13
+  }
+}

@@ -9,3 +9,5 @@
 **Consequences.** Nothing extra is stored per event, and replay cannot change anything because it only reads. Older events lack the new fields: scores are still exact, but people removed later are missing, and the screen says the history is partial. Names appear as they are now.
 
 **Reconsider when** replay must show exactly what each phone displayed.
+
+**Phase 5.** Team membership is now folded too: assignments record their team, so a moment shows the teams as they were ([ADR 33](0033-frozen-stage-rosters.md)). Assignments from before that have no team recorded, and the moment says it is partial.

@@ -1,0 +1,372 @@
+{
+  "base": "http://localhost:8000",
+  "startedAt": "2026-12-10T08:25:31.722Z",
+  "workers": 4,
+  "node": "v22.16.0",
+  "correct": true,
+  "results": [
+    {
+      "workload": "sustained",
+      "rooms": 4,
+      "playersPerRoom": 25,
+      "seconds": 901.3,
+      "questions": 4315,
+      "correct": true,
+      "failedChecks": [],
+      "unexpectedErrors": 0,
+      "errorCodes": {},
+      "committedJudgementsPerSecond": 4.8,
+      "commandsPerSecond": 134.1,
+      "buzzAckMs": {
+        "n": 107875,
+        "p50": 152.9,
+        "p95": 316.4,
+        "p99": 425.8,
+        "max": 712.7
+      },
+      "winningBuzzAckMs": {
+        "n": 4315,
+        "p50": 24.9,
+        "p95": 66,
+        "p99": 98.7,
+        "max": 331
+      },
+      "losingBuzzAckMs": {
+        "n": 103560,
+        "p50": 157.2,
+        "p95": 319.1,
+        "p99": 429,
+        "max": 712.7
+      },
+      "hostAckMs": {
+        "event.start": {
+          "n": 4,
+          "p50": 83.3,
+          "p95": 93.3,
+          "p99": 93.3,
+          "max": 93.3
+        },
+        "round.arm": {
+          "n": 4315,
+          "p50": 26.9,
+          "p95": 75.9,
+          "p99": 114,
+          "max": 244.1
+        },
+        "judge": {
+          "n": 4315,
+          "p50": 16,
+          "p95": 43.6,
+          "p99": 75.1,
+          "max": 327.5
+        },
+        "round.next": {
+          "n": 4315,
+          "p50": 16.2,
+          "p95": 55.5,
+          "p99": 88.4,
+          "max": 329.8
+        }
+      },
+      "propagationMs": {
+        "n": 107875,
+        "p50": 35.2,
+        "p95": 94.6,
+        "p99": 126.7,
+        "max": 318.2
+      },
+      "perMinute": [
+        {
+          "minute": 1,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 171.1,
+            "p95": 359.8,
+            "p99": 438.3,
+            "max": 550.9
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 25.7,
+            "p95": 88.7,
+            "p99": 124.5,
+            "max": 159.9
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 29573
+        },
+        {
+          "minute": 2,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 163,
+            "p95": 372.2,
+            "p99": 499,
+            "max": 694.1
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 29.2,
+            "p95": 90.4,
+            "p99": 106.8,
+            "max": 180.4
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 30857
+        },
+        {
+          "minute": 3,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 136.9,
+            "p95": 268,
+            "p99": 344.3,
+            "max": 483.5
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 23,
+            "p95": 54.5,
+            "p99": 82.4,
+            "max": 248.6
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 32097
+        },
+        {
+          "minute": 4,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 125.9,
+            "p95": 217.5,
+            "p99": 304.2,
+            "max": 453.8
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 23.2,
+            "p95": 44.7,
+            "p99": 60.3,
+            "max": 68.6
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 33386
+        },
+        {
+          "minute": 5,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 131,
+            "p95": 246.4,
+            "p99": 329,
+            "max": 495.4
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 27.9,
+            "p95": 57.2,
+            "p99": 82,
+            "max": 96.9
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 34612
+        },
+        {
+          "minute": 6,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 133.4,
+            "p95": 252.3,
+            "p99": 363.4,
+            "max": 539.5
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 29,
+            "p95": 58.6,
+            "p99": 92.3,
+            "max": 136.8
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 35830
+        },
+        {
+          "minute": 7,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 171.3,
+            "p95": 423.4,
+            "p99": 562.8,
+            "max": 712.7
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 39.4,
+            "p95": 92,
+            "p99": 124.9,
+            "max": 164.4
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 37073
+        },
+        {
+          "minute": 8,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 171.8,
+            "p95": 347.1,
+            "p99": 440.5,
+            "max": 642.1
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 39.2,
+            "p95": 95.1,
+            "p99": 116.2,
+            "max": 164.9
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 38310
+        },
+        {
+          "minute": 9,
+          "buzzAckMs": {
+            "n": 7125,
+            "p50": 138.3,
+            "p95": 265.6,
+            "p99": 339.7,
+            "max": 462.2
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 33.1,
+            "p95": 75.9,
+            "p99": 98.7,
+            "max": 120.8
+          },
+          "judgementsPerSecond": 4.7,
+          "hostSocketBytes": 39508
+        },
+        {
+          "minute": 10,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 146.5,
+            "p95": 285,
+            "p99": 397.2,
+            "max": 474.3
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 37.6,
+            "p95": 78.8,
+            "p99": 112.1,
+            "max": 132
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 40742
+        },
+        {
+          "minute": 11,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 147.1,
+            "p95": 264.4,
+            "p99": 316.4,
+            "max": 418.5
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 41.6,
+            "p95": 92.7,
+            "p99": 138.4,
+            "max": 219.8
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 41963
+        },
+        {
+          "minute": 12,
+          "buzzAckMs": {
+            "n": 7175,
+            "p50": 157.8,
+            "p95": 281.2,
+            "p99": 337.2,
+            "max": 416
+          },
+          "propagationMs": {
+            "n": 7100,
+            "p50": 47.3,
+            "p95": 99.8,
+            "p99": 147.9,
+            "max": 318.2
+          },
+          "judgementsPerSecond": 4.7,
+          "hostSocketBytes": 43182
+        },
+        {
+          "minute": 13,
+          "buzzAckMs": {
+            "n": 7125,
+            "p50": 162.9,
+            "p95": 275.5,
+            "p99": 331.9,
+            "max": 406.8
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 49.1,
+            "p95": 103.6,
+            "p99": 126.4,
+            "max": 142.4
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 44395
+        },
+        {
+          "minute": 14,
+          "buzzAckMs": {
+            "n": 7175,
+            "p50": 185.1,
+            "p95": 369.1,
+            "p99": 480.1,
+            "max": 598.8
+          },
+          "propagationMs": {
+            "n": 7175,
+            "p50": 63.6,
+            "p95": 119.8,
+            "p99": 176.9,
+            "max": 216.8
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 45410
+        },
+        {
+          "minute": 15,
+          "buzzAckMs": {
+            "n": 7200,
+            "p50": 186.3,
+            "p95": 356.4,
+            "p99": 435.6,
+            "max": 604.3
+          },
+          "propagationMs": {
+            "n": 7200,
+            "p50": 54.3,
+            "p95": 120.7,
+            "p99": 157.9,
+            "max": 217.3
+          },
+          "judgementsPerSecond": 4.8,
+          "hostSocketBytes": 47004
+        }
+      ]
+    }
+  ],
+  "database": {
+    "outboxMax": 6,
+    "connectionsMax": 12,
+    "samples": 1791
+  }
+}

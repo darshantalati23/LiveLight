@@ -1,5 +1,6 @@
 # The whole application on one machine: docker compose up --build --wait
 # Three server replicas instead of one: set SERVER_REPLICAS=3 first. See docs/deployment.md.
+# Prometheus and Grafana as well: docker compose --profile monitoring up --build --wait. See docs/observability.md.
 # Every value has a local-only default. Copy .env.example to .env to change them.
 services:
   db:
@@ -53,6 +54,11 @@ services:
       LIVELIGHT_VERSION: ${LIVELIGHT_VERSION:-local}
       # Only nginx can reach this container, so its X-Real-IP can be trusted.
       LIVELIGHT_BEHIND_PROXY: "true"
+      # Health and Prometheus metrics, on a listener nginx never forwards to. Not published on the host.
+      LIVELIGHT_MANAGEMENT_PORT: "9090"
+    # The monitoring network joins only Prometheus and Grafana to the replicas, not to the database
+    # or Redis. It is how Prometheus reaches the metrics port, which no proxy forwards.
+    networks: [default, monitoring]
     depends_on:
       db:
         condition: service_healthy
@@ -78,5 +84,58 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # ---- Optional monitoring: docker compose --profile monitoring up ----
+  # Both listen on this machine's loopback only. See docs/observability.md.
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Bounded, so a long benchmark cannot fill the disk.
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-3d}
+      - --storage.tsdb.retention.size=1GB
+    volumes:
+      - ./deploy/monitoring/prometheus:/etc/prometheus:ro
+      - prometheus:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9091}:9090"
+    networks: [monitoring]
+    mem_limit: 512m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    profiles: [monitoring]
+    environment:
+      # Read-only dashboards without signing in, and no account at all: nothing has a default password.
+      # To edit dashboards, change deploy/monitoring/grafana/dashboards.py instead.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Grafana otherwise downloads its bundled extra apps from grafana.com at every first start.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/livelight-overview.json
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    networks: [monitoring]
+    depends_on: [prometheus]
+    mem_limit: 256m
+    restart: unless-stopped
+
+networks:
+  monitoring:
+
 volumes:
   db:
+  prometheus:

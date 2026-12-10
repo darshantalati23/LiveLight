@@ -16,8 +16,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.header.HeaderWriterFilter;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import app.livelight.shared.ManagementPort;
 import app.livelight.shared.Settings;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -32,7 +34,10 @@ import jakarta.servlet.http.HttpServletResponse;
 class SecurityConfig {
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, Settings settings) throws Exception {
+    SecurityFilterChain security(HttpSecurity http, Settings settings, ManagementPort management) throws Exception {
+        // The scrape is allowed only on the private management listener, never on the application port.
+        // Only health and prometheus are exposed at all (application.yml), so this cannot open anything else.
+        RequestMatcher scrape = request -> management.is(request.getLocalPort()) && request.getRequestURI().startsWith("/actuator/");
         return http
                 // OriginFilter and SameSite=Strict cookies take the place of CSRF tokens.
                 .csrf(AbstractHttpConfigurer::disable)
@@ -41,7 +46,8 @@ class SecurityConfig {
                 .logout(AbstractHttpConfigurer::disable)
                 .headers(Customizer.withDefaults())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(r -> r.requestMatchers("/api/v1/**", "/actuator/health", "/error").permitAll().anyRequest().denyAll())
+                .authorizeHttpRequests(r -> r.requestMatchers("/api/v1/**", "/actuator/health", "/error").permitAll()
+                        .requestMatchers(scrape).permitAll().anyRequest().denyAll())
                 .addFilterAfter(new OriginFilter(settings), HeaderWriterFilter.class)
                 .build();
     }

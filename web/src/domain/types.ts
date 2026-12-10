@@ -132,6 +132,8 @@ export interface ScoreEntry {
   at: number
   /** Id of the entry this one reverses. History is appended, never deleted. */
   reverses: string | null
+  /** Set by the server: a later undo took this entry back. The desk only holds recent entries, so the undo may not be in `scores`. */
+  reversed?: boolean
 }
 
 export interface Standing {
@@ -235,7 +237,16 @@ export interface Room {
   previousAttempts?: { number: number; outcome: string; contestantId: string | null; participantId: string | null }[]
   /** How often this player has buzzed, when the log is not sent. */
   myBuzzes?: number
+  /** Live desks hold only the newest history; the server says how much there is and sums up the rest. */
   log: LogEntry[]
+  /** Score entries in all, when `scores` holds only the newest. */
+  scoreCount?: number
+  /** What "Undo last" takes back, however old. Null when nothing can be undone. */
+  undoable?: ScoreEntry | null
+  /** How each question of the active stage ended, by question number. */
+  questionOutcomes?: Record<number, 'answered' | 'missed'>
+  /** Questions with a judged answer, over the whole event. */
+  judgedQuestions?: number
   display: DisplayState
   organizers: Organizer[]
   /** Set when this desk belongs to a co-host. */

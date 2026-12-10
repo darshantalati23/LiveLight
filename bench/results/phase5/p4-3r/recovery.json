@@ -1,0 +1,28 @@
+{
+  "base": "http://localhost:8000",
+  "startedAt": "2026-12-10T06:16:58.810Z",
+  "workers": 4,
+  "node": "v22.16.0",
+  "correct": true,
+  "results": [
+    {
+      "workload": "recovery",
+      "phones": 60,
+      "onKilledReplica": 20,
+      "recovered": 20,
+      "toFreshSnapshotMs": {
+        "n": 20,
+        "p50": 995.3,
+        "p95": 2883.7,
+        "p99": 2901,
+        "max": 2901
+      },
+      "killed": "ll5-p4-server-1"
+    }
+  ],
+  "database": {
+    "outboxMax": 0,
+    "connectionsMax": 31,
+    "samples": 19
+  }
+}

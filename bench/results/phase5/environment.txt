@@ -1,0 +1,9 @@
+cpu: 12th Gen Intel(R) Core(TM) i5-12450HX
+logical cpus: 12
+ram GB: 19.7
+docker: 29.10.1, 12 cpus, 10276843520 bytes, Docker Desktop, kernel 6.18.58.1-microsoft-standard-WSL2
+node: v22.16.0
+os: Microsoft Windows 11 Home Single Language 10.0.26300
+phase3: 9b096fa1845326cd215d28ebed422953faa0c613
+phase4: 5c5d5c38f7fbf4678c4b96ee46abfbb0c7d0a0e2
+phase5: working tree at 1b78ab82e49c42f74d73bd2bbab60d73e306dbd2 plus uncommitted docs

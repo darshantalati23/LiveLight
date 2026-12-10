@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,9 +18,11 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import app.livelight.cluster.Bus.Notice;
+import app.livelight.shared.Metrics;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 
 /**
  * The transactional outbox. See docs/adr/0022.
@@ -49,9 +50,16 @@ public class Outbox implements SmartLifecycle {
     /** Test only: halts this process after sending and before crossing off, the window this design must survive. */
     private final boolean crashAfterSend;
     private final Semaphore wake = new Semaphore(0);
-    private final AtomicLong oldestPendingMs = new AtomicLong();
+    /**
+     * The last sample of the table, taken by sample() on its own schedule. Both gauges read
+     * this one record, so they always describe the same moment and neither depends on
+     * whether, or in what order, Prometheus asks for the other (P4-003).
+     */
+    private volatile Sample latest = new Sample(Double.NaN, Double.NaN);
     private final Counter sent;
     private final Counter failures;
+    private final Counter reclaimed;
+    private final Timer lag;
     private volatile Thread relay;
     private volatile boolean stopping;
     /** Off only in a test that needs a replica whose notes are left for the others to send. */
@@ -67,8 +75,16 @@ public class Outbox implements SmartLifecycle {
         this.crashAfterSend = crashAfterSend;
         this.sent = Counter.builder("livelight.outbox.sent").description("Notices handed to Redis").register(meters);
         this.failures = Counter.builder("livelight.outbox.failures").description("Attempts to reach Redis that failed").register(meters);
-        Gauge.builder("livelight.outbox.pending", this::pending).description("Notices not yet handed to Redis").register(meters);
-        Gauge.builder("livelight.outbox.oldest.age", () -> oldestPendingMs.get() / 1000.0).baseUnit("seconds").register(meters);
+        this.reclaimed = Counter.builder("livelight.outbox.reclaimed")
+                .description("Notices claimed again after an earlier claim failed or its lease ran out").register(meters);
+        this.lag = Timer.builder("livelight.outbox.lag").description("From the commit that wrote a notice to Redis accepting it")
+                .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
+        Gauge.builder("livelight.outbox.pending", () -> latest.pending()).description("Notices not yet handed to Redis").register(meters);
+        Gauge.builder("livelight.outbox.oldest.age", () -> latest.oldestSeconds()).baseUnit("seconds")
+                .description("Age of the oldest notice not yet handed to Redis; 0 when none wait").register(meters);
+    }
+
+    private record Sample(double pending, double oldestSeconds) {
     }
 
     /**
@@ -112,7 +128,8 @@ public class Outbox implements SmartLifecycle {
 
     // ---- The relay ----
 
-    private record Claimed(long id, UUID roomId, long version, String kind) {
+    /** @param attempts how many times it has been claimed, this time included; above 1 means an earlier claim did not finish */
+    private record Claimed(long id, UUID roomId, long version, String kind, int attempts, long ageMs) {
     }
 
     /**
@@ -121,22 +138,34 @@ public class Outbox implements SmartLifecycle {
      * relay work at once without waiting for each other or taking the same notes.
      */
     int relayOnce() {
+        // The cutoff is statement_timestamp(), fixed for the statement, so PostgreSQL can use the
+        // (available_at, id) index. clock_timestamp() changes during a scan, so the planner may not
+        // use it as an index bound: with 30,000 notes held back after a Redis outage, Phase 4 read
+        // and filtered every one of them on each claim (7.4 ms against 0.6 ms, docs/performance-results.md).
+        // A note that becomes due while this statement runs is simply claimed by the next one.
+        // The lease itself still starts at clock_timestamp(), the moment of the claim.
         List<Claimed> batch = jdbc.sql("""
                 UPDATE outbox SET available_at = clock_timestamp() + ? * interval '1 millisecond', attempts = attempts + 1
-                WHERE id IN (SELECT id FROM outbox WHERE available_at <= clock_timestamp() ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED)
-                RETURNING id, room_id, room_version, kind""")
+                WHERE id IN (SELECT id FROM outbox WHERE available_at <= statement_timestamp() ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED)
+                RETURNING id, room_id, room_version, kind, attempts,
+                          (EXTRACT(EPOCH FROM clock_timestamp() - created_at) * 1000)::bigint AS age_ms""")
                 .param(lease.toMillis()).param(BATCH)
-                .query((rs, i) -> new Claimed(rs.getLong("id"), rs.getObject("room_id", UUID.class), rs.getLong("room_version"), rs.getString("kind")))
+                .query((rs, i) -> new Claimed(rs.getLong("id"), rs.getObject("room_id", UUID.class), rs.getLong("room_version"),
+                        rs.getString("kind"), rs.getInt("attempts"), rs.getLong("age_ms")))
                 .list();
         List<Long> done = new ArrayList<>();
+        long claimedAt = System.nanoTime();
         for (int i = 0; i < batch.size(); i++) {
             Claimed c = batch.get(i);
+            if (c.attempts() > 1) reclaimed.increment();
             try {
                 // Every replica subscribes, this one included. Nobody hearing it means nobody would ever know.
                 if (bus.send(Notice.room(c.roomId(), c.version(), c.kind().equals("ACCESS"), bus.me())) == 0)
                     throw new IllegalStateException("no replica is subscribed yet");
                 done.add(c.id());
                 sent.increment();
+                // Database time at the claim, plus this process's time since: no clocks are compared.
+                lag.record(Duration.ofMillis(c.ageMs()).plusNanos(System.nanoTime() - claimedAt));
                 if (crashAfterSend) Runtime.getRuntime().halt(70);
             } catch (RuntimeException e) {
                 failures.increment();
@@ -178,14 +207,17 @@ public class Outbox implements SmartLifecycle {
         }
     }
 
-    private double pending() {
+    /**
+     * One statement reads both numbers, every two seconds, whether or not anyone scrapes.
+     * A failed read shows NaN for both rather than an old number that looks healthy.
+     */
+    @Scheduled(initialDelay = 1_000, fixedDelay = 2_000)
+    void sample() {
         try {
-            var row = jdbc.sql("SELECT count(*) AS n, COALESCE(EXTRACT(EPOCH FROM clock_timestamp() - min(created_at)) * 1000, 0) AS age FROM outbox")
-                    .query((rs, i) -> new long[] {rs.getLong("n"), rs.getLong("age")}).single();
-            oldestPendingMs.set(row[1]);
-            return row[0];
+            latest = jdbc.sql("SELECT count(*) AS n, COALESCE(EXTRACT(EPOCH FROM clock_timestamp() - min(created_at)), 0) AS age FROM outbox")
+                    .query((rs, i) -> new Sample(rs.getLong("n"), rs.getDouble("age"))).single();
         } catch (RuntimeException e) {
-            return Double.NaN;
+            latest = new Sample(Double.NaN, Double.NaN);
         }
     }
 

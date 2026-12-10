@@ -18,6 +18,8 @@ Open http://localhost:8000. Phones on the same Wi-Fi use `http://<this computer'
 
 Three server replicas instead of one: `SERVER_REPLICAS=3 docker compose up --build --wait` (in PowerShell, `$env:SERVER_REPLICAS=3` first). How it works, and how to kill one and watch the rest carry on: [deployment](docs/deployment.md#one-replica-or-three).
 
+With Prometheus and Grafana as well: `docker compose --profile monitoring up --build --wait`, then open http://127.0.0.1:3000 for the dashboards and http://127.0.0.1:9091 for Prometheus. Both listen on this machine only. What each metric and alert means, and how to trace a slow buzz: [observability](docs/observability.md).
+
 Anyone can create an account on a local copy. For the administrator console, set `LIVELIGHT_ADMIN_SETUP_CODE` in `.env` (20 characters or more), start again, and use it once at `/account/admin-setup`.
 
 To put LiveLight on the internet, follow [docs/deployment.md](docs/deployment.md). There is no hosted copy yet.
@@ -51,8 +53,9 @@ Migrations are in `server/src/main/resources/db/migration`. Flyway applies new o
 | `LIVELIGHT_REDIS_URL` | `redis://localhost:6379` | Redis |
 | `LIVELIGHT_DB_POOL` | 10 | Database connections per replica |
 | `LIVELIGHT_REPLICAS` | 1 | How many replicas share the limits while Redis is down |
-| `LIVELIGHT_INSTANCE` | the host name | This replica's name in logs and the console |
+| `LIVELIGHT_INSTANCE` | the host name | This replica's name in logs, metrics and the console |
 | `PORT` | 8080 | |
+| `LIVELIGHT_MANAGEMENT_PORT` | 9090 | Health and Prometheus metrics, on a listener of its own. Never publish it |
 | `LIVELIGHT_SECURE_COOKIES` | `true` | `false` only for plain HTTP |
 | `LIVELIGHT_ALLOWED_ORIGINS` | empty | Extra page origins, comma-separated |
 | `LIVELIGHT_BEHIND_PROXY` | `false` | Trust `X-Real-IP`. Only if a proxy that sets it is the only way in |
@@ -110,7 +113,7 @@ Browser tests, databases and what each test proves: [docs/testing.md](docs/testi
 server/   Spring Boot, one package per responsibility
 web/      React app; services/live is the real client, services/mock the simulation
 deploy/   hosted staging: HTTPS, backup, restore, check
-bench/    a small measurement of one replica against three
+bench/    the load and correctness harness behind docs/performance-results.md
 docs/     how it works and why
 ```
 
@@ -120,6 +123,7 @@ docs/     how it works and why
 - [Rules and states](docs/domain-and-state-machine.md) · [Fairness](docs/fairness-model.md) · [Database](docs/database-design.md)
 - [REST API](docs/api-contract.md) · [WebSocket protocol](docs/ws-protocol.md) · [Security](docs/security-model.md)
 - [Testing](docs/testing.md) · [Manual checklist](docs/manual-acceptance-testing.md) · [Deployment and operations](docs/deployment.md)
+- [Observability](docs/observability.md) · [Performance design](docs/performance.md) · [Benchmarking](docs/benchmarking.md) · [Results](docs/performance-results.md) · [Audit resolution](docs/audit-resolution.md)
 - Design: [principles](docs/design/ux-principles.md), [rationale](docs/design/design-rationale.md), [information architecture](docs/design/information-architecture.md), [screens](docs/design/screen-inventory.md), [frontend guide](docs/design/handoff.md)
 
 Fonts: Archivo and IBM Plex Mono (SIL Open Font License), through Fontsource. The design lab also loads IBM Plex Sans, Bricolage Grotesque, Newsreader and Instrument Sans.

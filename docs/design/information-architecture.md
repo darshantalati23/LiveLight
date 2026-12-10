@@ -41,14 +41,14 @@ Phases are exclusive. `paused`, `practice` and `hostAway` are flags that overlay
 ```
 lobby ──start──▶ ready ──open──▶ armed ──accepted buzz──▶ answering
                   ▲               │                           │
-                  │            close / time out           judge: correct, partial
-                  │               ▼                           │      incorrect, void
+                  │            close / time out           judge: correct, partial,
+                  │               ▼                           │      incorrect, pass, void
                   └───next──── resolved ◀─────────────────────┘
                                   │  └─reopen (same question, attempt + 1)──▶ armed
                                   └─finish──▶ finished
 ```
 
-Ranked mode stays in `answering` and promotes the next queued buzz after a miss or a void.
+Ranked mode stays in `answering` and promotes the next queued buzz after an incorrect answer or a pass. Correct, partial and void resolve the question: a void closes the queue (LL-006, as `RoundService.judge` does).
 
 ## One next action
 

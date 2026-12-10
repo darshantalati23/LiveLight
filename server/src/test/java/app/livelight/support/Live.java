@@ -108,6 +108,13 @@ public class Live implements WebSocket.Listener {
         return lastEvent;
     }
 
+    /** The size in bytes (UTF-8) of the newest room snapshot exactly as it arrived, envelope included. */
+    public int lastSnapshotBytes() {
+        for (int i = raw.size() - 1; i >= 0; i--)
+            if (raw.get(i).contains("\"type\":\"room.snapshot\"")) return raw.get(i).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        throw new AssertionError("No snapshot yet");
+    }
+
     /** How many snapshots arrived carrying this room version. Duplicates from Redis must not show here. */
     public long eventsAt(long version) {
         return raw.stream().map(Browser.JSON::readTree)

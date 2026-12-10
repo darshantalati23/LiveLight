@@ -1,24 +1,42 @@
 package app.livelight.report;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.regex.Pattern;
 
-/** Writes one spreadsheet file. */
+/** Writes one spreadsheet file, into a string or straight into a download as it goes. */
 class Csv {
 
     /** Excel, LibreOffice and Sheets run a cell that starts like this, including the full-width forms. */
     private static final Pattern FORMULA = Pattern.compile("^[\\s\\p{Cntrl}]*[=+\\-@＝＋－＠]|^[\\t\\r\\n]", Pattern.UNICODE_CHARACTER_CLASS);
 
-    /** The byte order mark makes Excel read the file as UTF-8. */
-    private final StringBuilder text = new StringBuilder("﻿");
+    private final Appendable out;
 
     Csv(Object... header) {
+        this(new StringBuilder(), header);
+    }
+
+    /** Streams rows into `out`, so a large export never has to fit in memory. */
+    Csv(Appendable out, Object... header) {
+        this.out = out;
+        // The byte order mark makes Excel read the file as UTF-8.
+        append("﻿");
         row(header);
     }
 
     Csv row(Object... cells) {
-        for (int i = 0; i < cells.length; i++) text.append(i == 0 ? "" : ",").append(cell(cells[i]));
-        text.append("\r\n");
+        StringBuilder line = new StringBuilder();
+        for (int i = 0; i < cells.length; i++) line.append(i == 0 ? "" : ",").append(cell(cells[i]));
+        append(line.append("\r\n"));
         return this;
+    }
+
+    private void append(CharSequence text) {
+        try {
+            out.append(text);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** Numbers are ours and stay numbers. Any text may have been typed by a player. */
@@ -32,6 +50,6 @@ class Csv {
 
     @Override
     public String toString() {
-        return text.toString();
+        return out.toString();
     }
 }

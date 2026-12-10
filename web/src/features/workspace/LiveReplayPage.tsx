@@ -126,6 +126,9 @@ export function LiveReplayPage() {
             <p role="status">Loading…</p>
           )}
           {momentFailure && <Notice tone="stop" role="alert" title={rejection(momentFailure.code).title}>{rejection(momentFailure.code).next}</Notice>}
+          {current && moment.partial && (
+            <p className="small muted" role="note">Some team changes before this moment were recorded without the team, so those players are shown in today’s team.</p>
+          )}
           {moment && (
             <div className="replay__moment" data-stale={!current || undefined}>
               {moment.presses.length > 0 && (

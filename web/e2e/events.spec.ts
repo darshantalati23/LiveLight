@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import { expect, SETUP_CODE, test } from './backend'
-import { buzz, createRoom, device, join, key, says } from './people'
+import { buzz, createRoom, device, holdable, join, key, says, teamNames } from './people'
 
 const PASSWORD = 'correct horse battery'
 
@@ -113,6 +113,7 @@ test('B: a guest event is claimed and then opened from another browser', async (
 test('C, G and H: a crew shares one event, one answer scores once, and a removed helper is out', async ({ browser, baseURL }) => {
   const [host, quizmaster, scorer, assistant] = await Promise.all([0, 1, 2, 3].map(() => device(browser, baseURL)))
   const asha = await device(browser, baseURL, 390, 844)
+  const scorerScreen = await holdable(scorer)
   const code = await createRoom(host, 'Crew night')
   await join(asha, code, 'Asha')
   await host.getByText('Crew', { exact: true }).click()
@@ -138,13 +139,21 @@ test('C, G and H: a crew shares one event, one answer scores once, and a removed
   await assistant.getByRole('button', { name: 'Entries open' }).click()
   await expect(host.getByRole('button', { name: 'Entries locked' })).toBeVisible()
 
-  // Two organisers judge the same answer at the same moment.
+  // Two organisers judge the same answer. The scorer's desk is held one step behind, so both press
+  // Correct on the same answer and the order is certain. Until Phase 5 both were clicked at once, and
+  // on a slower engine the second button could vanish first (P4-005). Truly simultaneous judgements
+  // are covered by CohostTest and ClusterTest against the real database.
   await buzz(asha).click()
   for (const page of [quizmaster, scorer]) await expect(key(page, 'Correct')).toBeEnabled()
-  await Promise.all([key(quizmaster, 'Correct').dispatchEvent('click'), key(scorer, 'Correct').dispatchEvent('click')])
+  scorerScreen.hold()
+  await key(quizmaster, 'Correct').click()
   await expect(asha.locator('.phone__score')).toHaveText('10')
-  const told = (page: Page) => page.getByText('Another organizer has already scored this answer').count()
-  await expect.poll(async () => (await told(quizmaster)) + (await told(scorer))).toBe(1)
+  await key(scorer, 'Correct').click()
+  await expect(scorer.getByText('Another organizer has already scored this answer')).toBeVisible()
+  scorerScreen.release()
+  await expect(key(scorer, 'Correct')).toBeHidden()
+  await expect(quizmaster.getByText('Another organizer has already scored this answer')).toBeHidden()
+  await expect(asha.locator('.phone__score')).toHaveText('10')
   await host.locator('.console__side').getByText(/^Score history/).click()
   await expect(host.locator('.console__side')).toContainText('Score history (1)')
 
@@ -177,7 +186,7 @@ test('D and E: a team event reports, exports and replays what the ledger says', 
   const code = await createRoom(host, 'House cup', async () => {
     await host.getByText('Teams', { exact: true }).first().click()
     await host.locator('summary', { hasText: 'Team names' }).or(host.locator('summary', { hasText: /^Teams/ })).first().click()
-    await host.getByLabel('Team names').fill('Reds, Blues')
+    await teamNames(host, ['Reds', 'Blues'])
     await host.getByLabel('Players choose their own team').check()
   })
   await join(asha, code, 'Asha', 'You can’t buzz')

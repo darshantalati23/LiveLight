@@ -1,5 +1,5 @@
 /** The secondary region: everything a host checks without leaving the desk. */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Button, buttonClass, Check, CopyButton, Dialog, Field, Notice, Segmented, StandingsList } from '../../components/ui'
 import { Scaled } from '../../components/Scaled'
@@ -15,9 +15,13 @@ import {
   signed,
   standings,
 } from '../../domain/selectors'
-import type { BuzzMode, OrganizerRole, Permission, Stage, TeamPolicy } from '../../domain/types'
+import type { BuzzMode, OrganizerRole, Permission, ScoreEntry, Stage, TeamPolicy } from '../../domain/types'
 import { makeStage } from '../../domain/engine'
 import { isDemo } from '../../services/mode'
+import { request } from '../../services/live/api'
+import { toScore } from '../../services/live/protocol'
+import type { WireScore } from '../../services/live/protocol'
+import type { Outcome } from '../../services/competitionService'
 import { useNow } from '../../services/hooks'
 import { DisplayScreen, SCENES } from '../display/DisplayScreen'
 import { useHost } from './context'
@@ -100,10 +104,65 @@ function AdjustDialog({ open, onClose }: { open: boolean; onClose: () => void })
   )
 }
 
+/**
+ * Newest first. A live desk carries only the newest entries (`room.scores`); when there are more,
+ * the whole ledger is read from the server a page at a time, and read again whenever it changes,
+ * so every entry, however old, can still be checked and undone.
+ */
 export function ScoreHistory({ limit }: { limit?: number }) {
+  const { room } = useHost()
+  const total = room.scoreCount ?? room.scores.length
+  if (!isDemo && limit === undefined && total > room.scores.length) return <PagedScoreHistory total={total} />
+  return <ScoreTable rows={[...room.scores].reverse().slice(0, limit)} />
+}
+
+const PAGE = 50
+
+interface ScorePage {
+  scores: WireScore[]
+  next: number | null
+}
+
+function PagedScoreHistory({ total }: { total: number }) {
+  const { room } = useHost()
+  const [rows, setRows] = useState<ScoreEntry[]>([])
+  const [more, setMore] = useState(false)
+  const [wanted, setWanted] = useState(PAGE)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    // Pages from the newest, cursor by sequence number, until `wanted` rows: a new entry never shifts an older page.
+    let current = true
+    void (async () => {
+      const loaded: ScoreEntry[] = []
+      let before: number | null = null
+      do {
+        const page: Outcome<{ data: ScorePage }> = await request<ScorePage>('GET', `/rooms/${room.code}/scores?limit=100${before === null ? '' : `&before=${before}`}`)
+        if (!current) return
+        if (!page.ok) return setFailed(true)
+        loaded.push(...page.data.scores.map((s) => toScore(s, room.activeStageId)))
+        before = page.data.next
+      } while (before !== null && loaded.length < wanted)
+      setFailed(false)
+      setRows(loaded)
+      setMore(before !== null)
+    })()
+    return () => {
+      current = false
+    }
+    // Read again whenever the ledger grows or an entry is undone.
+  }, [room.code, room.activeStageId, total, room.undoable?.id, wanted])
+  if (failed) return <p className="small muted" role="status">The full score history could not be loaded. Showing the newest {room.scores.length} of {total}.</p>
+  return (
+    <>
+      <ScoreTable rows={rows.length ? rows : [...room.scores].reverse()} />
+      {more && <Button size="sm" onClick={() => setWanted((n) => n + PAGE)}>Show older entries</Button>}
+    </>
+  )
+}
+
+function ScoreTable({ rows }: { rows: ScoreEntry[] }) {
   const { room, send, can } = useHost()
-  const reversed = reversedIds(room.scores)
-  const rows = [...room.scores].reverse().slice(0, limit)
+  const reversed = reversedIds([...rows, ...room.scores])
   if (!rows.length) return <p className="small muted">No points have changed yet.</p>
   return (
     <div className="table-wrap">
@@ -176,7 +235,7 @@ export function ScoresPanel() {
       {room.config.leaderboard === 'hidden' && <p className="small muted">Players can’t see scores until the end.</p>}
       {can('history') && (
         <details>
-          <summary>Score history ({room.scores.length})</summary>
+          <summary>Score history ({room.scoreCount ?? room.scores.length})</summary>
           <ScoreHistory />
         </details>
       )}

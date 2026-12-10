@@ -89,6 +89,8 @@ Do them in any order.
 |---|---|---|---|---|---|---|
 | X15 | A three-stage event with a passcode | Organiser | Save as template, create from it | Stages, scoring and team names match. The passcode is empty | | ☐ |
 | X16 | X15 | Organiser | Change the new event's stages | The template and the first event stay the same | | ☐ |
+| X16a | An advanced team event with teams `Blue, Red`, `Élan d’Or` and an emoji | Organiser | Use it again | Every team name is the same, each in its own field (IND-05) | | ☐ |
+| X16b | Create page, a passcode typed, event not created | Organiser | Reload the page | Your choices are back. The passcode field is empty (IND-08) | | ☐ |
 
 ### 7. Joining
 
@@ -110,6 +112,7 @@ Do them in any order.
 | ID | Before | Who | Do | Expect | Actual | Pass / fail |
 |---|---|---|---|---|---|---|
 | X22 | 5 s window | Host, 4 phones | Three press. Judge wrong, pass, correct | The queue keeps its order. Each phone shows its own place | | ☐ |
+| X22a | 5 s window, three in the queue | Host | Judge the first Void | The question ends; nobody else is asked (LL-006) | | ☐ |
 | X23 | Window open | Host | Close the host browser, wait, return | The queue closed on time without the host | | ☐ |
 
 ### 10. Rebound
@@ -137,6 +140,7 @@ Do them in any order.
 |---|---|---|---|---|---|---|
 | X28 | 4 players, top 2 advance, tie for second | Host, 4 phones | End the stage | Everyone tied at the cut is suggested. You choose | | ☐ |
 | X29 | X28 | Knocked-out phone | Reload during the next stage | Still locked, with the reason | | ☐ |
+| X29a | X28, the first stage completed | New phone, host | Join now. Open Stages, the report and replay | The newcomer is in none of the first stage's tables and cannot be chosen to advance (IND-07) | | ☐ |
 
 ### 14. Co-host invitations and permissions
 
@@ -159,6 +163,7 @@ Do them in any order.
 |---|---|---|---|---|---|---|
 | X35 | Two stages played | Host | Partial, custom points, bonus, penalty, then undo an early one | Stage and overall totals match the history added by hand | | ☐ |
 | X36 | Finished event | Host | Correct a score | Report and projector both change | | ☐ |
+| X36a | More than 50 scores in history | Host | Open Score history, Show older entries, undo an old one | Older entries load; the undone one is marked and every total changes | | ☐ |
 
 ### 17. Reports
 
@@ -172,6 +177,7 @@ Do them in any order.
 | ID | Before | Who | Do | Expect | Actual | Pass / fail |
 |---|---|---|---|---|---|---|
 | X39 | An event with a removed player | Organiser | Step past the removal, drag, play, hold | The player is in the standings before it and not after | | ☐ |
+| X39a | A team event where a player changed team before the start | Organiser | Step to before the change | The player is shown in their first team (IND-02) | | ☐ |
 
 ### 19. Downloads
 
@@ -255,6 +261,17 @@ Start three replicas as in [deployment](deployment.md#one-replica-or-three), in 
 | X61 | Three replicas, event live | Admin | Open the console overview | Three replicas listed, each with its count | | ☐ |
 | X62 | Several phones joined | Host, phones | `docker kill` one server container | Some screens reconnect within seconds, as the same people. The event carries on | | ☐ |
 | X63 | Event live | Everyone | `docker pause` the Redis container, play a question, unpause | "Updates may lag" while paused; play continues; the note clears | | ☐ |
+
+### 30. Monitoring (local, optional)
+
+Start with `--profile monitoring` as in [observability](observability.md#starting-it).
+
+| ID | Before | Who | Do | Expect | Actual | Pass / fail |
+|---|---|---|---|---|---|---|
+| X64 | Monitoring on, three replicas | You | Open http://127.0.0.1:3000 | The Overview opens without signing in and shows three replicas. You cannot edit or save a dashboard | | ☐ |
+| X65 | X64 | You | Open http://localhost:8000/actuator/prometheus | The app's page, not metrics | | ☐ |
+| X66 | X64, an event live | You | `docker kill` one server, wait a minute, start it again | "Replica missing" fires in Prometheus' Alerts, then clears | | ☐ |
+| X67 | X64, an event live | You | `docker pause` Redis for 40 s while playing, unpause | "Redis degraded" and "Outbox behind" fire, then clear within seconds | | ☐ |
 
 ## Reporting a problem
 

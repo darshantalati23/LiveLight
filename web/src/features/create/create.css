@@ -20,6 +20,11 @@
 .create__number { max-width: 140px; }
 .create__stage { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--s-2); border: 0; padding: 0; margin: 0; }
 .create__stage legend { font-size: var(--t-xs); color: var(--ink-3); }
+.create__teams { display: grid; gap: var(--s-2); border: 0; padding: 0; margin: 0; }
+.create__teams legend { font-weight: 600; margin-bottom: var(--s-1); }
+.create__teams p { margin: 0; }
+.create__teams .row { flex-wrap: nowrap; }
+.create__teams .input { min-width: 0; flex: 1; }
 .create__note { margin-top: var(--s-3); }
 .create__summary {
   position: sticky;

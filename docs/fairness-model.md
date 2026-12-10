@@ -12,7 +12,11 @@ So:
 - There is no latency compensation.
 - Times on the desk say when the server handled the press. They are not reaction times.
 
-In Classic and Rebound a void attempt can be reopened. Rebound keeps exclusions from earlier incorrect answers and passes. Ranked keeps the captured order even after reconnect, and a void ends the queue.
+In Classic and Rebound a void attempt can be reopened. Rebound keeps exclusions from earlier incorrect answers and passes. Ranked keeps the captured order even after reconnect: an incorrect answer or a pass moves to the next in the queue, and a correct, partial or void answer ends the question. Each Ranked judgement names the answer it judges, so a late click cannot judge the next person in the queue. (Until Phase 5 the design notes and the demonstration said a void also moved on; the server never did, LL-006.)
+
+**Qualification.** A completed stage's contestants are frozen when it completes ([ADR 33](adr/0033-frozen-stage-rosters.md)), so only someone who took part can be advanced, and nobody who joined later appears in a finished table.
+
+**Phase 5 changed nothing in arbitration.** The room lock, the deadline check with the database's clock, the eligibility rules and the constraints are as before. Performance work touched what is read after a commit, not how a winner is decided.
 
 ## With several replicas
 

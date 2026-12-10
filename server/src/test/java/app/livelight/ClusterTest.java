@@ -556,8 +556,8 @@ class ClusterTest {
     @Test
     void theReplicasStartedTogetherAndMigratedOnce() {
         // Flyway's own row for creating the schema has no version.
-        assertThat(cluster.number("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")).isEqualTo(4);
-        assertThat(cluster.number("SELECT count(DISTINCT version) FROM flyway_schema_history")).isEqualTo(4);
+        assertThat(cluster.number("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")).isEqualTo(5);
+        assertThat(cluster.number("SELECT count(DISTINCT version) FROM flyway_schema_history")).isEqualTo(5);
     }
 
     // ---- Tools ----

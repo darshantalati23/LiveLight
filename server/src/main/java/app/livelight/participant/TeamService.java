@@ -85,7 +85,9 @@ public class TeamService {
                     """).param(playerId).param(playerId).param(player.teamId()).update();
         }
         jdbc.sql("UPDATE participants SET team_id = ? WHERE id = ?").param(teamId).param(playerId).update();
-        events.append(change, RoomEvents.Kind.PEOPLE, player.name() + " changed teams", playerId, null);
+        // The history keeps which team, not only that the team changed, so a replay of any
+        // earlier moment can rebuild who was on which team then (IND-02).
+        events.appendTeamChange(change, player.name() + " changed teams", playerId, teamId);
     }
 
     public void assignAll(Change change, List<UUID> playerIds, UUID teamId) {

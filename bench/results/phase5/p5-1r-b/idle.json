@@ -1,0 +1,85 @@
+{
+  "base": "http://localhost:8000",
+  "startedAt": "2026-12-10T06:05:52.341Z",
+  "workers": 4,
+  "node": "v22.16.0",
+  "correct": true,
+  "results": [
+    {
+      "workload": "idle",
+      "sockets": 500,
+      "rooms": 2,
+      "seconds": 61.9,
+      "questions": 56,
+      "correct": true,
+      "failedChecks": [],
+      "unexpectedErrors": 0,
+      "errorCodes": {},
+      "committedJudgementsPerSecond": 0.9,
+      "commandsPerSecond": 3.7,
+      "buzzAckMs": {
+        "n": 56,
+        "p50": 14.2,
+        "p95": 51.8,
+        "p99": 83,
+        "max": 83
+      },
+      "winningBuzzAckMs": {
+        "n": 56,
+        "p50": 14.2,
+        "p95": 51.8,
+        "p99": 83,
+        "max": 83
+      },
+      "losingBuzzAckMs": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "hostAckMs": {
+        "event.start": {
+          "n": 2,
+          "p50": 37.4,
+          "p95": 41.5,
+          "p99": 41.5,
+          "max": 41.5
+        },
+        "round.arm": {
+          "n": 56,
+          "p50": 15,
+          "p95": 76.6,
+          "p99": 86,
+          "max": 86
+        },
+        "judge": {
+          "n": 56,
+          "p50": 21.5,
+          "p95": 89.2,
+          "p99": 107.4,
+          "max": 107.4
+        },
+        "round.next": {
+          "n": 56,
+          "p50": 11.1,
+          "p95": 54.4,
+          "p99": 120.6,
+          "max": 120.6
+        }
+      },
+      "propagationMs": {
+        "n": 14056,
+        "p50": 33.9,
+        "p95": 77.3,
+        "p99": 101.8,
+        "max": 140
+      }
+    }
+  ],
+  "database": {
+    "outboxMax": 1,
+    "connectionsMax": 11,
+    "samples": 130
+  }
+}

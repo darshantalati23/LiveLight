@@ -1,0 +1,117 @@
+# promtool test rules alerts.test.yml  (CI runs it; see docs/observability.md)
+rule_files: [alerts.yml]
+evaluation_interval: 5s
+tests:
+  # A change waits longer and longer: warning after 15 s above 5 s, critical after 30 s above 30 s.
+  - interval: 5s
+    input_series:
+      - series: livelight_outbox_oldest_age_seconds{replica="a"}
+        values: 0 0 1 6 11 16 21 26 31 36 41 46 51 56 61 66 71 76
+      - series: livelight_maintenance{replica="a"}
+        values: 0x17
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: LiveLightOutboxBehind
+        exp_alerts: []
+      - eval_time: 35s
+        alertname: LiveLightOutboxBehind
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations: { summary: "A committed change has waited over 5 s to be announced. Screens on other replicas may lag." }
+      - eval_time: 50s
+        alertname: LiveLightOutboxStuck
+        exp_alerts: []
+      - eval_time: 80s
+        alertname: LiveLightOutboxStuck
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations: { summary: "Changes are not being announced through Redis. Screens catch up only by polling the database." }
+
+  # The same backlog during maintenance is expected and stays quiet.
+  - interval: 5s
+    input_series:
+      - series: livelight_outbox_oldest_age_seconds{replica="a"}
+        values: 60x20
+      - series: livelight_maintenance{replica="a"}
+        values: 1x20
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: LiveLightOutboxStuck
+        exp_alerts: []
+
+  # Three configured, one hears only two: a replica is down or cut off.
+  - interval: 5s
+    input_series:
+      - series: livelight_replicas_heard{replica="a"}
+        values: 3 3 2x12
+      - series: livelight_replicas_heard{replica="b"}
+        values: 3 3 2x12
+      - series: livelight_replicas_expected{replica="a"}
+        values: 3x14
+      - series: livelight_maintenance{replica="a"}
+        values: 0x14
+      - series: up{job="livelight", replica="a"}
+        values: 1x14
+    alert_rule_test:
+      - eval_time: 20s
+        alertname: LiveLightReplicaMissing
+        exp_alerts: []
+      - eval_time: 45s
+        alertname: LiveLightReplicaMissing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations: { summary: A replica hears fewer replicas than configured. }
+      - eval_time: 45s
+        alertname: LiveLightNoReplica
+        exp_alerts: []
+
+  # Every replica gone.
+  - interval: 5s
+    input_series:
+      - series: up{job="livelight", replica="a"}
+        values: 1 1 0x12
+    alert_rule_test:
+      - eval_time: 50s
+        alertname: LiveLightNoReplica
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations: { summary: No LiveLight replica answers its scrape. The site is down. }
+
+  # One unexpected error, a minute in, among thousands of refusals that never alert. It is
+  # reported at once and for five minutes, then the alert clears by itself.
+  - interval: 5s
+    input_series:
+      - series: livelight_command_errors_total{replica="a"}
+        values: 0x11 1x80
+      - series: livelight_command_seconds_count{outcome="rejected", type="buzz", role="participant", replica="a"}
+        values: 0+50x91
+      - series: livelight_maintenance{replica="a"}
+        values: 0x91
+    alert_rule_test:
+      - eval_time: 50s
+        alertname: LiveLightCommandErrors
+        exp_alerts: []
+      - eval_time: 420s
+        alertname: LiveLightCommandErrors
+        exp_alerts: []
+      - eval_time: 65s
+        alertname: LiveLightCommandErrors
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations: { summary: Commands are failing with unexpected errors. }
+
+  # A replica stops hearing Redis.
+  - interval: 5s
+    input_series:
+      - series: livelight_redis_subscription_healthy{replica="a"}
+        values: 1 1 0x10
+      - series: livelight_redis_subscription_healthy{replica="b"}
+        values: 1x12
+      - series: livelight_maintenance{replica="a"}
+        values: 0x12
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: LiveLightRedisDegraded
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations: { summary: "A replica cannot hear Redis. It stays correct but its screens update by polling, about a second late." }

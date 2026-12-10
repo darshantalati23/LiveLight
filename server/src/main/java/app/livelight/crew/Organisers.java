@@ -1,6 +1,7 @@
 package app.livelight.crew;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
@@ -29,6 +30,11 @@ public class Organisers {
 
     /** Returns an id to count this person's requests by. */
     public UUID require(HttpServletRequest request, Room room, Permission permission) {
+        return requireAny(request, room, Set.of(permission));
+    }
+
+    /** As require, for a co-host holding any one of `permissions`. */
+    public UUID requireAny(HttpServletRequest request, Room room, Set<Permission> permissions) {
         Optional<Session> host = sessions.find(request, room, Role.HOST);
         if (host.isPresent()) return host.get().auditId();
         if (room.ownerId() != null) {
@@ -36,7 +42,9 @@ public class Organisers {
             if (account.isPresent() && account.get().accountId().equals(room.ownerId())) return room.ownerId();
         }
         Session cohost = sessions.require(request, room, Role.COHOST);
-        if (!cohost.may(permission)) throw new Rejection(RejectionCode.FORBIDDEN, "You can’t " + permission.meaning + " in this event");
+        if (permissions.stream().noneMatch(cohost::may))
+            // The first in declaration order, so the message is the same on every replica.
+            throw new Rejection(RejectionCode.FORBIDDEN, "You can’t " + permissions.stream().sorted().findFirst().orElseThrow().meaning + " in this event");
         return cohost.auditId();
     }
 }

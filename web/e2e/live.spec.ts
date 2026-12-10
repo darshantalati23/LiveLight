@@ -1,5 +1,5 @@
 import { expect, test } from './backend'
-import { buzz, createRoom, device, join, key, says } from './people'
+import { buzz, createRoom, device, join, key, says, teamNames } from './people'
 
 test.afterEach(async ({ browser }) => {
   await Promise.all(browser.contexts().map((context) => context.close()))
@@ -148,7 +148,7 @@ test('live team Rebound scores teams and records the captain who answered', asyn
     await host.getByText('Competition', { exact: true }).click()
     await host.getByLabel('Buzzer mode').selectOption('rebound')
     await host.locator('summary').filter({ hasText: /^Teams/ }).click()
-    await host.getByLabel('Team names').fill('Alpha, Beta, Gamma')
+    await teamNames(host, ['Alpha', 'Beta', 'Gamma'])
     await host.getByLabel('Who may buzz').selectOption('captain')
   })
   await Promise.all([

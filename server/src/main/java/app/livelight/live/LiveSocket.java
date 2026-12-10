@@ -1,6 +1,7 @@
 package app.livelight.live;
 
 import java.time.Clock;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 
@@ -26,8 +27,11 @@ import org.springframework.web.util.UriComponentsBuilder;
 import app.livelight.command.Command;
 import app.livelight.command.CommandGateway;
 import app.livelight.command.CommandResult;
+import app.livelight.shared.Metrics;
 import app.livelight.shared.Rejection;
 import app.livelight.shared.RejectionCode;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -50,19 +54,24 @@ class LiveSocket extends TextWebSocketHandler {
     private final RoomPublisher publisher;
     private final JsonMapper json;
     private final Clock clock;
+    private final MeterRegistry meters;
+    private final Timer writes;
 
-    LiveSocket(CommandGateway gateway, RoomPublisher publisher, JsonMapper json, Clock clock) {
+    LiveSocket(CommandGateway gateway, RoomPublisher publisher, JsonMapper json, Clock clock, MeterRegistry meters) {
         this.gateway = gateway;
         this.publisher = publisher;
         this.json = json;
         this.clock = clock;
+        this.meters = meters;
+        this.writes = Timer.builder("livelight.websocket.write").description("Writing one message to a client's socket")
+                .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
     }
 
     @Override
     public void afterConnectionEstablished(WebSocketSession socket) throws Exception {
         // Browsers hide the HTTP status of a failed handshake, so a refusal is sent as a close code.
         if (socket.getAttributes().get(ACCESS) instanceof LiveAccess.Grant grant) {
-            ClientConnection connection = new ClientConnection(socket, grant);
+            ClientConnection connection = new ClientConnection(socket, grant, writes);
             socket.getAttributes().put(CONNECTION, connection);
             publisher.connect(connection);
         } else {
@@ -105,8 +114,14 @@ class LiveSocket extends TextWebSocketHandler {
         if (socket.getAttributes().get(CONNECTION) instanceof ClientConnection connection) connection.heard();
     }
 
+    private static final Set<Integer> CLOSE_CODES = Set.of(1000, 1001, 1002, 1003, 1006, 1007, 1008, 1009, 1011, 1012,
+            4401, 4403, 4404, 4408, 4429);
+
     @Override
     public void afterConnectionClosed(WebSocketSession socket, CloseStatus status) {
+        // By close code only, never who or which room. A client chooses its own code (3000 to 4999),
+        // so only the codes LiveLight and the WebSocket standard use become labels; anything else is "other".
+        meters.counter("livelight.websocket.closed", "code", CLOSE_CODES.contains(status.getCode()) ? String.valueOf(status.getCode()) : "other").increment();
         if (socket.getAttributes().get(CONNECTION) instanceof ClientConnection connection) {
             connection.stopped();
             publisher.disconnect(connection);

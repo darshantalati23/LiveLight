@@ -9,3 +9,5 @@
 **Consequences.** Reports work for events played before this phase. Presses that lost were never stored, so reports count accepted buzzes and never "attempts".
 
 **Reconsider when** one report takes longer than a second.
+
+**Phase 5.** The counting moved into SQL and downloads became streamed, because reading rows into memory had been capped at 50,000 answers: [ADR 34](0034-reports-counted-in-sql.md). The decision above, reports from the tables, stands.

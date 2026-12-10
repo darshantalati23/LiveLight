@@ -534,8 +534,10 @@ export function apply(source: Room, cmd: Command, actor: Actor, now: number): Co
       target.points = room.round.practice ? 0 : points
       if (!room.round.practice && points !== 0) score(target.contestantId, points, cmd.result as ScoreAction, '')
       if (cmd.result === 'incorrect') room.round.excluded.push(target.contestantId)
+      // As on the server (LL-006): a wrong answer or a pass hands the question to the next in the Ranked
+      // queue; correct, partial and void settle it, so a void closes the queue.
       const next =
-        cmd.result === 'incorrect' || cmd.result === 'void' ? room.round.buzzes.find((b) => b.state === 'queued') : undefined
+        cmd.result === 'incorrect' || cmd.result === 'pass' ? room.round.buzzes.find((b) => b.state === 'queued') : undefined
       if (next) {
         next.state = 'answering'
         startTimer('answer', room.config.answerSeconds)
