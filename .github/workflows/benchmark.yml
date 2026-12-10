@@ -1,0 +1,53 @@
+name: Benchmark
+# Started by hand only (Actions, Benchmark, Run workflow). A shared runner's numbers are rough:
+# they are kept as an artifact for reading and never compared with a limit. The run fails only
+# when a correctness check fails. How to measure properly: docs/benchmarking.md.
+on:
+  workflow_dispatch:
+    inputs:
+      workload:
+        description: WORKLOAD for bench/measure.mjs, comma-separated
+        default: contention,payload
+        required: true
+      players:
+        description: PLAYERS for contention
+        default: 2,10,25,50
+        required: true
+      replicas:
+        description: Server replicas
+        default: "1"
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      COMPOSE_PROJECT_NAME: livelight-bench
+      SERVER_REPLICAS: ${{ inputs.replicas }}
+      LIVELIGHT_DIAGNOSTICS: "true"
+      WORKLOAD: ${{ inputs.workload }}
+      PLAYERS: ${{ inputs.players }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: docker compose -f compose.yaml -f bench/compose.bench.yaml up --build --wait --wait-timeout 600
+      - name: Warm up, then measure
+        run: |
+          set -o pipefail
+          WORKLOAD=contention PLAYERS=10 QUESTIONS=10 node bench/measure.mjs http://localhost:8000 > /dev/null
+          { nproc; free -m; docker version --format '{{.Server.Version}}'; } > environment.txt
+          RAW=raw timeout 2400 node bench/measure.mjs http://localhost:8000 | tee results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-${{ github.run_id }}
+          path: |
+            results.json
+            environment.txt
+            raw
+      - if: failure()
+        run: docker compose logs --tail 300

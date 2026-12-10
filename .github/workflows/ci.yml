@@ -142,11 +142,13 @@ jobs:
         working-directory: web
       - run: LIVELIGHT_CLUSTER_URL=http://localhost:8000 npx playwright test
         working-directory: web
+      # Fails only if a correctness check fails (one winner, exact scores, every phone back after a
+      # replica dies). Times on a shared runner are kept for reading, never compared with a limit.
       - name: Preliminary measurements on this runner (not a benchmark)
         run: |
           set -o pipefail
           docker compose up -d --wait --wait-timeout 300
-          QUESTIONS=5 RECOVERY=1 timeout 600 node bench/measure.mjs http://localhost:8000 | tee measurements.json
+          WORKLOAD=standard,recovery QUESTIONS=5 PLAYERS=30 timeout 600 node bench/measure.mjs http://localhost:8000 | tee measurements.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -157,6 +159,35 @@ jobs:
             web/playwright-report
       - if: failure()
         run: docker compose logs --tail 300
+
+  # Prometheus and Grafana as Compose starts them: rules, dashboards, discovery of every replica,
+  # and metrics that stay off the public side.
+  monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: livelight-monitoring
+      SERVER_REPLICAS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prometheus configuration and alert rules
+        run: |
+          promtool() { docker run --rm -v "$PWD/deploy/monitoring/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.5.0 "$@"; }
+          promtool check config /p/prometheus.yml
+          promtool test rules /p/alerts.test.yml
+      - name: The dashboards are exactly what dashboards.py writes
+        run: python3 deploy/monitoring/grafana/dashboards.py && git diff --exit-code deploy/monitoring/grafana/dashboards
+      - run: docker compose --profile monitoring up --build --wait --wait-timeout 600
+      - name: Prometheus finds both replicas, Grafana has the dashboards, nginx serves no metrics
+        run: |
+          up() { curl -fsS http://127.0.0.1:9091/api/v1/targets | jq '[.data.activeTargets[] | select(.labels.job == "livelight" and .health == "up")] | length'; }
+          for i in $(seq 1 30); do [ "$(up)" = 2 ] && break; sleep 2; done
+          test "$(up)" = 2
+          curl -fsS 'http://127.0.0.1:9091/api/v1/query?query=livelight_replicas_heard' | jq -e '.data.result | length == 2'
+          curl -fsS http://127.0.0.1:3000/api/search | jq -e '[.[] | select(.type == "dash-db")] | length == 4'
+          ! curl -fsS http://localhost:8000/actuator/prometheus | grep -q '^# TYPE'
+      - if: failure()
+        run: docker compose --profile monitoring logs --tail 200
 
   # The hosted setup, rehearsed here with a certificate only this machine trusts.
   hosted:
