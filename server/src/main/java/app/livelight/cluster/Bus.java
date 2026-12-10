@@ -22,7 +22,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import app.livelight.shared.Settings;
+import app.livelight.shared.Metrics;
 import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -81,6 +83,9 @@ public class Bus {
     private volatile long skipRedisUntilMs;
     private volatile boolean healthy;
     private volatile IntSupplier localConnections = () -> 0;
+    /** When this replica last sent its own heartbeat, to time how long Redis takes to hand it back. */
+    private volatile long beatSentNanos;
+    private final Timer roundTrip;
 
     Bus(StringRedisTemplate redis, JsonMapper json, Settings settings, MeterRegistry meters) {
         this.redis = redis;
@@ -88,6 +93,11 @@ public class Bus {
         this.me = settings.instance();
         Gauge.builder("livelight.redis.subscription.healthy", () -> healthy ? 1 : 0)
                 .description("1 when this replica hears its own heartbeat through Redis").register(meters);
+        this.roundTrip = Timer.builder("livelight.redis.roundtrip").description("From publishing this replica's heartbeat to hearing it back")
+                .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
+        // Compared by an alert: a replica that hears fewer peers than expected is cut off, or a peer is down.
+        Gauge.builder("livelight.replicas.heard", () -> replicas().size()).description("Replicas heard through Redis recently, this one included").register(meters);
+        Gauge.builder("livelight.replicas.expected", settings::replicas).description("How many replicas this deployment is meant to run").register(meters);
     }
 
     public String me() {
@@ -168,6 +178,9 @@ public class Bus {
         if (notice.kind().equals("BEAT")) {
             if (notice.from().equals(me)) {
                 ownBeatHeardMs = System.currentTimeMillis();
+                long sent = beatSentNanos;
+                if (sent != 0) roundTrip.record(System.nanoTime() - sent, java.util.concurrent.TimeUnit.NANOSECONDS);
+                beatSentNanos = 0;
                 if (!healthy) changeHealth(true);
             } else peers.put(notice.from(), new Peer(notice.from(), notice.connections(), System.currentTimeMillis()));
             return;
@@ -185,6 +198,7 @@ public class Bus {
     void heartbeat() {
         // Sent even while others skip Redis: this is the probe that finds it working again.
         try {
+            beatSentNanos = System.nanoTime();
             send(new Notice("BEAT", null, 0, me, localConnections.getAsInt()));
         } catch (RuntimeException e) {
             log.debug("Heartbeat not sent: {}", e.toString());

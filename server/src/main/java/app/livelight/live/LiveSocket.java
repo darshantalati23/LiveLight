@@ -26,8 +26,11 @@ import org.springframework.web.util.UriComponentsBuilder;
 import app.livelight.command.Command;
 import app.livelight.command.CommandGateway;
 import app.livelight.command.CommandResult;
+import app.livelight.shared.Metrics;
 import app.livelight.shared.Rejection;
 import app.livelight.shared.RejectionCode;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -50,19 +53,24 @@ class LiveSocket extends TextWebSocketHandler {
     private final RoomPublisher publisher;
     private final JsonMapper json;
     private final Clock clock;
+    private final MeterRegistry meters;
+    private final Timer writes;
 
-    LiveSocket(CommandGateway gateway, RoomPublisher publisher, JsonMapper json, Clock clock) {
+    LiveSocket(CommandGateway gateway, RoomPublisher publisher, JsonMapper json, Clock clock, MeterRegistry meters) {
         this.gateway = gateway;
         this.publisher = publisher;
         this.json = json;
         this.clock = clock;
+        this.meters = meters;
+        this.writes = Timer.builder("livelight.websocket.write").description("Writing one message to a client's socket")
+                .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
     }
 
     @Override
     public void afterConnectionEstablished(WebSocketSession socket) throws Exception {
         // Browsers hide the HTTP status of a failed handshake, so a refusal is sent as a close code.
         if (socket.getAttributes().get(ACCESS) instanceof LiveAccess.Grant grant) {
-            ClientConnection connection = new ClientConnection(socket, grant);
+            ClientConnection connection = new ClientConnection(socket, grant, writes);
             socket.getAttributes().put(CONNECTION, connection);
             publisher.connect(connection);
         } else {
@@ -107,6 +115,9 @@ class LiveSocket extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession socket, CloseStatus status) {
+        // By close code only: a bounded set (1000, 1001, 1006, 4401, 4404, 4408, 4429...), never who or which room.
+        int code = status.getCode();
+        meters.counter("livelight.websocket.closed", "code", code >= 1000 && code < 5000 ? String.valueOf(code) : "other").increment();
         if (socket.getAttributes().get(CONNECTION) instanceof ClientConnection connection) {
             connection.stopped();
             publisher.disconnect(connection);

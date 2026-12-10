@@ -10,10 +10,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -41,8 +43,11 @@ import app.livelight.session.Secrets;
 import app.livelight.session.Session;
 import app.livelight.session.SessionService;
 import app.livelight.shared.AuditLog;
+import app.livelight.shared.Metrics;
 import app.livelight.shared.Rejection;
 import app.livelight.shared.RejectionCode;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 
 /**
  * The one path every live command takes: lock the room, check the session, look
@@ -96,10 +101,25 @@ public class CommandGateway {
     private final TeamService teams;
     private final StageService stages;
     private final AuditLog audit;
+    private final MeterRegistry meters;
+    private final Timer admission;
+    private final Timer lockWait;
+    private final Timer transactionTime;
+    private final Timer timerLateness;
 
     CommandGateway(JdbcClient jdbc, TransactionTemplate transaction, Clock clock, RoomStore rooms, RoomEvents events,
                    SessionService sessions, ParticipantService participants, RoundService rounds, ScoreService scores,
-                   RoomPublisher publisher, TeamService teams, StageService stages, AuditLog audit) {
+                   RoomPublisher publisher, TeamService teams, StageService stages, AuditLog audit, MeterRegistry meters) {
+        this.meters = meters;
+        this.admission = Timer.builder("livelight.command.admission").description("Waiting in this replica's queue for the room, before taking a connection")
+                .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
+        this.lockWait = Timer.builder("livelight.room.lock.wait").description("Waiting for the room's row lock in PostgreSQL")
+                .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
+        this.transactionTime = Timer.builder("livelight.command.transaction")
+                .description("Connection, room lock, rules and commit for one command")
+                .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
+        this.timerLateness = Timer.builder("livelight.timer.expiry.delay").description("How long after its deadline a timer was expired")
+                .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.clock = clock;
@@ -120,11 +140,23 @@ public class CommandGateway {
         boolean known = session.organiser() ? ORGANISER_COMMANDS.containsKey(command.type())
                 || (session.role() == Session.Role.HOST && HOST_ONLY.contains(command.type())) : PLAYER_COMMANDS.contains(command.type());
         if (!known) return CommandResult.refused(RejectionCode.UNAUTHORIZED);
+        long received = System.nanoTime();
+        // Lets every log line written for this command be found again; ids only, never the payload.
+        MDC.put("room", session.roomId().toString());
+        MDC.put("cmd", command.id().toString());
+        String outcome = "error";
         ReentrantLock queue = queues[Math.floorMod(session.roomId().hashCode(), queues.length)];
         queue.lock();
+        long admitted = System.nanoTime();
+        admission.record(admitted - received, TimeUnit.NANOSECONDS);
         try {
-            return transaction.execute(tx -> handle(tx, session, command));
+            CommandResult result = transaction.execute(tx -> handle(tx, session, command));
+            outcome = result.duplicate() ? "duplicate" : result.accepted() ? "accepted" : "rejected";
+            if (!result.accepted() && result.rejection() != null) rejected(result.rejection());
+            return result;
         } catch (Rejection e) {
+            outcome = "rejected";
+            rejected(e.code);
             return new CommandResult(e.code, e.detail, false, 0);
         } catch (DataAccessException | TransactionException e) {
             // Usually nothing was saved, but a connection lost during COMMIT leaves it
@@ -135,11 +167,26 @@ public class CommandGateway {
             return CommandResult.refused(RejectionCode.SERVICE_UNAVAILABLE);
         } finally {
             queue.unlock();
+            long done = System.nanoTime();
+            transactionTime.record(done - admitted, TimeUnit.NANOSECONDS);
+            // Server processing only: the network both ways and the client's own work are not in it.
+            Timer.builder("livelight.command").description("From a command reaching the server to its result, admission and commit included")
+                    .tags("type", command.type(), "role", session.role().name().toLowerCase(), "outcome", outcome)
+                    .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters).record(done - received, TimeUnit.NANOSECONDS);
+            MDC.remove("room");
+            MDC.remove("cmd");
         }
     }
 
+    /** Expected business refusals (a late press, a stale round) by code: a bounded enum, never an id. */
+    private void rejected(RejectionCode code) {
+        meters.counter("livelight.command.rejected", "code", code.name()).increment();
+    }
+
     private CommandResult handle(TransactionStatus tx, Session connected, Command command) {
+        long locking = System.nanoTime();
         Room room = rooms.lock(connected.roomId());
+        lockWait.record(System.nanoTime() - locking, TimeUnit.NANOSECONDS);
         long versionBefore = room.version();
         // Read the clock only now: while we waited for the lock, time passed. It is the
         // database's time on every replica (DatabaseClock), so deadlines do not depend on
@@ -296,7 +343,12 @@ public class CommandGateway {
             try {
                 transaction.executeWithoutResult(tx -> rooms.lockIfFree(roomId).ifPresent(room -> {
                     // Read the clock only now that the room is ours, as commands do.
-                    if (!room.suspended() && rounds.expireTimer(new Change(room, clock.instant(), "Timer", "timer.expired"))) publisher.publishAfterCommit(roomId);
+                    Instant now = clock.instant();
+                    Instant deadline = room.timer() == null ? null : room.timer().endsAt();
+                    if (!room.suspended() && rounds.expireTimer(new Change(room, now, "Timer", "timer.expired"))) {
+                        publisher.publishAfterCommit(roomId);
+                        if (deadline != null) timerLateness.record(java.time.Duration.between(deadline, now));
+                    }
                 }));
             } catch (RuntimeException e) {
                 // One broken room must not stop the timers of the others. Tried again next sweep.

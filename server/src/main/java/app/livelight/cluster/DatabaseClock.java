@@ -38,6 +38,8 @@ public class DatabaseClock extends Clock {
     private final JdbcClient jdbc;
     private volatile Duration offset = Duration.ZERO;
     private volatile Duration uncertainty = Duration.ofDays(1);
+    /** When the offset was last measured; a stale offset means deadlines rest on an old correction. */
+    private volatile long calibratedAtMs;
 
     DatabaseClock(JdbcClient jdbc, MeterRegistry meters, @Value("${livelight.test.clock-skew-ms:0}") long skewMs) {
         this.jdbc = jdbc;
@@ -45,6 +47,8 @@ public class DatabaseClock extends Clock {
         Gauge.builder("livelight.clock.offset", () -> offset.toNanos() / 1e6).baseUnit("milliseconds")
                 .description("How far this replica's clock is from the database's").register(meters);
         Gauge.builder("livelight.clock.uncertainty", () -> uncertainty.toNanos() / 1e6).baseUnit("milliseconds").register(meters);
+        Gauge.builder("livelight.clock.calibration.age", () -> calibratedAtMs == 0 ? Double.NaN : (System.currentTimeMillis() - calibratedAtMs) / 1000.0)
+                .baseUnit("seconds").description("Since the offset to the database clock was last measured").register(meters);
         sync();
     }
 
@@ -67,6 +71,7 @@ public class DatabaseClock extends Clock {
             }
             offset = bestOffset;
             uncertainty = bestRound.dividedBy(2);
+            calibratedAtMs = System.currentTimeMillis();
         } catch (RuntimeException e) {
             // Keep the last measurement. A database that cannot be reached cannot accept commands either.
             log.warn("Could not read the database clock: {}", e.toString());
