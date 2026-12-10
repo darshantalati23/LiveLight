@@ -42,7 +42,7 @@ class ObservabilityTest extends ServerTest {
         HttpResponse<String> scrape = get(managementPort, "/actuator/prometheus");
         assertThat(scrape.statusCode()).isEqualTo(200);
         assertThat(scrape.body()).contains("livelight_outbox_pending", "livelight_outbox_oldest_age_seconds", "hikaricp_connections_active",
-                "jvm_memory_used_bytes", "replica=\"", "livelight_room_lock_wait_seconds_bucket", "livelight_replicas_expected");
+                "jvm_memory_used_bytes", "replica=\"", "livelight_room_lock_wait_seconds_bucket", "livelight_snapshot_load_seconds_bucket");
 
         // The application port, which nginx and Caddy forward to: health, and only UP or DOWN.
         HttpResponse<String> health = get(port, "/actuator/health");

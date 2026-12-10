@@ -108,14 +108,17 @@ class CompetitionMigrationTest extends ServerTest {
                     assertThat(rows.getInt("sessions")).isEqualTo(2);
                     assertThat(rows.getInt("total")).isEqualTo(10);
                 }
-                // V4 only adds what several replicas need. The populated phase 3 data is untouched.
+                // V4 only adds what several replicas need, and V5 the stage rosters. The populated phase 3 data is untouched.
                 config.target("latest").load().migrate();
                 try (var rows = sql.executeQuery("""
                         SELECT (SELECT count(*) FROM rooms), (SELECT count(*) FROM sessions), (SELECT sum(delta) FROM score_entries),
-                               (SELECT count(*) FROM outbox), (SELECT count(*) FROM jobs WHERE name = 'clean-up')
+                               (SELECT count(*) FROM outbox), (SELECT count(*) FROM jobs WHERE name = 'clean-up'),
+                               (SELECT count(*) FROM stage_roster), (SELECT count(*) FROM stages WHERE completed_seq IS NOT NULL)
                         """)) {
                     rows.next();
                     assertThat(List.of(rows.getInt(1), rows.getInt(2), rows.getInt(3), rows.getInt(4), rows.getInt(5))).containsExactly(2, 2, 10, 0, 1);
+                    // Stages completed before V5 get no invented roster: they keep the earlier derivation (IND-07).
+                    assertThat(List.of(rows.getInt(6), rows.getInt(7))).containsExactly(0, 0);
                 }
                 // Deleting a room still takes everything in it and nothing else.
                 sql.execute("DELETE FROM rooms WHERE code = 'TEAMS'");

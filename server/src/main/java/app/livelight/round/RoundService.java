@@ -77,7 +77,7 @@ public class RoundService {
         } else if (current != null && current.status() == Status.ARMED) {
             rounds.resolve(current.id(), "UNANSWERED");
         }
-        stages.markCompleted(rooms.stage(room.id()).id());
+        stages.markCompleted(room, rooms.stage(room.id()));
         jdbc.sql("UPDATE rooms SET status = 'FINISHED', paused = false, scene = 'auto', finished_at = ? WHERE id = ?")
                 .param(time(change.now())).param(room.id()).update();
         rooms.saveTimer(room.id(), null);

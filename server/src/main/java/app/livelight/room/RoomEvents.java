@@ -8,6 +8,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -34,9 +35,12 @@ public class RoomEvents {
      * schema have no `action`, `actorId`, `attemptId` or `people`.
      *
      * @param people whose status changed to `result`
+     * @param teamId for a team assignment, the team `participantId` joined; null for "no team". Events from before
+     *               version 5 of the schema have no `teamId` key at all, which ReplayService tells apart from null
      */
     public record Data(String text, String by, int question, int attempt, String phase, boolean practice,
-                       UUID participantId, String result, UUID stageId, String action, UUID actorId, UUID attemptId, List<UUID> people) {
+                       UUID participantId, String result, UUID stageId, String action, UUID actorId, UUID attemptId, List<UUID> people,
+                       UUID teamId) {
     }
 
     public record Event(UUID id, UUID roomId, long seq, Kind kind, UUID commandId, Data data, Instant at) {
@@ -60,6 +64,15 @@ public class RoomEvents {
     }
 
     public long append(Change change, Kind kind, String text, UUID participantId, String result, List<UUID> people) {
+        return append(change, kind, text, participantId, result, people, null);
+    }
+
+    /** For a team assignment: records which team, so a replay can rebuild membership as it was (IND-02). */
+    public long appendTeamChange(Change change, String text, UUID participantId, UUID teamId) {
+        return append(change, Kind.PEOPLE, text, participantId, null, null, teamId);
+    }
+
+    private long append(Change change, Kind kind, String text, UUID participantId, String result, List<UUID> people, UUID teamId) {
         UUID roomId = change.room().id();
         long seq = jdbc.sql("""
                 UPDATE rooms SET version = version + 1, active_at = ?, expires_at = ?::timestamptz + retention_days * interval '1 day'
@@ -74,7 +87,7 @@ public class RoomEvents {
                 .query((rs, i) -> new Data(text, change.by(), rs.getInt("question_number"), Math.max(1, rs.getInt("number")),
                         phase(Room.Status.valueOf(rs.getString("status")), rs.getString("attempt_status")),
                         rs.getBoolean("practice"), participantId, result, rs.getObject("stage_id", UUID.class),
-                        change.action(), change.hostAuditId(), rs.getObject("current_attempt_id", UUID.class), people))
+                        change.action(), change.hostAuditId(), rs.getObject("current_attempt_id", UUID.class), people, teamId))
                 .single();
         jdbc.sql("INSERT INTO room_events (room_id, seq, id, kind, command_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?::jsonb, ?)")
                 .param(roomId).param(seq).param(UUID.randomUUID()).param(kind.name()).param(change.commandId())
@@ -82,28 +95,54 @@ public class RoomEvents {
         return seq;
     }
 
-    public List<Event> all(UUID roomId) {
-        return jdbc.sql("SELECT * FROM room_events WHERE room_id = ? ORDER BY seq").param(roomId)
-                .query(this::map).list();
-    }
-
-    /** Lines of the history, oldest first, without the quiet ones. */
+    /** Lines of the history, oldest first, without the quiet ones. Stable: events are only ever appended. */
     public List<Event> page(UUID roomId, int offset, int limit) {
         return jdbc.sql("SELECT * FROM room_events WHERE room_id = ? AND kind <> 'QUIET' ORDER BY seq LIMIT ? OFFSET ?")
-                .param(roomId).param(limit).param(offset).query(this::map).list();
+                .param(roomId).param(limit).param(offset).query((rs, i) -> read(rs)).list();
+    }
+
+    /** Up to `limit` lines with seq above `afterSeq`, oldest first, quiet ones included. For exports, a batch at a time. */
+    public List<Event> after(UUID roomId, long afterSeq, int limit) {
+        return jdbc.sql("SELECT * FROM room_events WHERE room_id = ? AND seq > ? ORDER BY seq LIMIT ?")
+                .param(roomId).param(afterSeq).param(limit).query((rs, i) -> read(rs)).list();
+    }
+
+    /** The newest `limit` lines worth showing, oldest first: the host's "just now", not the whole history. */
+    public List<Event> recent(UUID roomId, int limit) {
+        return jdbc.sql("SELECT * FROM (SELECT * FROM room_events WHERE room_id = ? AND kind <> 'QUIET' ORDER BY seq DESC LIMIT ?) r ORDER BY seq")
+                .param(roomId).param(limit).query((rs, i) -> read(rs)).list();
+    }
+
+    /** The newest event, which caused the room's current version. Null for a room with no history. */
+    public Event last(UUID roomId) {
+        return jdbc.sql("SELECT * FROM room_events WHERE room_id = ? ORDER BY seq DESC LIMIT 1").param(roomId)
+                .query((rs, i) -> read(rs)).optional().orElse(null);
+    }
+
+    /** True if every event has its `action`: history recorded since version 3 of the schema. */
+    public boolean structured(UUID roomId) {
+        return jdbc.sql("SELECT NOT EXISTS (SELECT 1 FROM room_events WHERE room_id = ? AND data->>'action' IS NULL)")
+                .param(roomId).query(Boolean.class).single();
     }
 
     /** Every change to who was in the room, up to and including one event. */
     public List<Event> rosterChanges(UUID roomId, long upTo) {
         return jdbc.sql("SELECT * FROM room_events WHERE room_id = ? AND seq <= ? AND data->>'action' IN ('join', 'participant.status') ORDER BY seq")
-                .param(roomId).param(upTo).query(this::map).list();
+                .param(roomId).param(upTo).query((rs, i) -> read(rs)).list();
+    }
+
+    /** Everyone whose joining the structured history recorded (since schema version 3). */
+    public Set<UUID> joinsRecorded(UUID roomId) {
+        return jdbc.sql("SELECT DISTINCT (data->>'participantId')::uuid FROM room_events WHERE room_id = ? AND data->>'action' = 'join' AND data->>'participantId' IS NOT NULL")
+                .param(roomId).query(UUID.class).set();
     }
 
     public Optional<Event> find(UUID roomId, long seq) {
-        return jdbc.sql("SELECT * FROM room_events WHERE room_id = ? AND seq = ?").param(roomId).param(seq).query(this::map).optional();
+        return jdbc.sql("SELECT * FROM room_events WHERE room_id = ? AND seq = ?").param(roomId).param(seq).query((rs, i) -> read(rs)).optional();
     }
 
-    private Event map(ResultSet rs, int row) throws SQLException {
+    /** One row of room_events. Public for exports that stream rows themselves. */
+    public Event read(ResultSet rs) throws SQLException {
         return new Event(rs.getObject("id", UUID.class), rs.getObject("room_id", UUID.class), rs.getLong("seq"), Kind.valueOf(rs.getString("kind")),
                 rs.getObject("command_id", UUID.class), json.readValue(rs.getString("data"), Data.class), instant(rs, "created_at"));
     }

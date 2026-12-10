@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
@@ -33,10 +34,13 @@ import app.livelight.session.Session;
 import app.livelight.session.SessionService;
 import app.livelight.shared.Rejection;
 import app.livelight.shared.RejectionCode;
+import app.livelight.shared.Metrics;
 import app.livelight.shared.Settings;
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -114,6 +118,9 @@ public class RoomPublisher {
     private final String instance;
     private final Counter repaired;
     private final Counter opened;
+    private final Timer loadTimer;
+    private final Timer broadcastTimer;
+    private final MeterRegistry meters;
     private volatile long lastReconcileMs;
     private volatile boolean wasDegraded;
     private volatile long lastRevalidateMs = System.currentTimeMillis();
@@ -131,7 +138,16 @@ public class RoomPublisher {
         this.instance = settings.diagnostics() ? settings.instance() : null;
         this.repaired = Counter.builder("livelight.reconcile.repaired").description("Rooms found newer than their screens by reading the database").register(meters);
         this.opened = Counter.builder("livelight.websocket.opened").description("Live connections accepted, reconnections included").register(meters);
+        this.loadTimer = Timer.builder("livelight.snapshot.load").description("Reading one consistent snapshot of a room from PostgreSQL")
+                .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
+        this.broadcastTimer = Timer.builder("livelight.broadcast")
+                .description("Reading, checking sessions, building and queueing one room's views on this replica")
+                .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
+        this.meters = meters;
         Gauge.builder("livelight.websocket.connections", this::openConnections).description("Live connections on this replica").register(meters);
+        // Total and deepest send queue: a growing total with one deep queue is a slow client, not a slow server.
+        Gauge.builder("livelight.websocket.queue.depth", () -> queued(false)).description("Messages waiting in every socket's send queue").register(meters);
+        Gauge.builder("livelight.websocket.queue.max", () -> queued(true)).description("The deepest single socket send queue").register(meters);
         bus.listen(this::received);
         bus.onRecovered(this::catchUp);
         bus.countConnectionsWith(this::openConnections);
@@ -277,6 +293,11 @@ public class RoomPublisher {
         return channels.values().stream().mapToInt(c -> c.connections.size()).sum();
     }
 
+    private int queued(boolean deepest) {
+        var depths = channels.values().stream().flatMap(c -> c.connections.stream()).mapToInt(ClientConnection::queued);
+        return deepest ? depths.max().orElse(0) : depths.sum();
+    }
+
     /** Players connected through any replica, or through this one if Redis cannot be asked. */
     public int connectedPlayers(UUID roomId) {
         return presenceOf(roomId, channels.get(roomId)).players().size();
@@ -323,18 +344,25 @@ public class RoomPublisher {
     // ---- Sending ----
 
     Object view(LiveAccess.Grant grant) {
-        return view(loader.load(grant.room().id()), presenceOf(grant.room().id(), channels.get(grant.room().id())), grant);
+        Audience a = grant.audience();
+        Snapshot snapshot = loader.load(grant.room().id(), new SnapshotLoader.Needs(a.organiser(), a == Audience.PARTICIPANT));
+        return view(snapshot, presenceOf(grant.room().id(), channels.get(grant.room().id())), grant);
     }
 
     private void broadcast(UUID roomId, Channel channel) {
         channel.sending.lock();
+        long started = System.nanoTime();
         try {
             // Cleared before reading: a change committed from here on queues another broadcast.
             channel.queued.set(false);
             // Choose who to send to before reading, so everyone in the list is in the snapshot.
             // Someone who connects after this line queues a broadcast of their own.
             List<ClientConnection> recipients = List.copyOf(channel.connections);
-            Snapshot snapshot = loader.load(roomId);
+            // Read only what these recipients are sent: a room with no organiser connected here
+            // never reads the ledger lines, and one with no players never counts their presses.
+            SnapshotLoader.Needs needs = new SnapshotLoader.Needs(recipients.stream().anyMatch(c -> c.grant.audience().organiser()),
+                    recipients.stream().anyMatch(c -> c.grant.audience() == Audience.PARTICIPANT));
+            Snapshot snapshot = loadTimer.record(() -> loader.load(roomId, needs));
             // Private views go only to sessions the database still accepts, even if the notice
             // that would have closed a socket was lost on the way.
             Set<String> tokens = recipients.stream().filter(c -> c.grant.session() != null).map(c -> c.grant.session().tokenHash()).collect(Collectors.toSet());
@@ -359,11 +387,12 @@ public class RoomPublisher {
                         c.revoke(UNAUTHORIZED);
                         continue;
                     }
-                    c.send(message(snapshot, Views.cohost(snapshot, who, me), degraded));
+                    c.send(measured(Audience.COHOST, message(snapshot, Views.cohost(snapshot, who, me), degraded)));
                 } else if (c.grant.session() != null) {
-                    c.send(message(snapshot, view(snapshot, who, c.grant), degraded));
+                    c.send(measured(c.grant.audience(), message(snapshot, view(snapshot, who, c.grant), degraded)));
                 } else {
-                    if (forPublic == null) forPublic = message(snapshot, view(snapshot, who, c.grant), degraded);
+                    // One public message per broadcast, shared by every big screen and spectator.
+                    if (forPublic == null) forPublic = measured(c.grant.audience(), message(snapshot, view(snapshot, who, c.grant), degraded));
                     c.send(forPublic);
                 }
                 c.shown = shown;
@@ -378,7 +407,16 @@ public class RoomPublisher {
             publishLater(roomId, 1_000);
         } finally {
             channel.sending.unlock();
+            broadcastTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
         }
+    }
+
+    /** Records the size of one serialised view, by audience: the measure behind docs/performance.md. */
+    private String measured(Audience audience, String message) {
+        DistributionSummary.builder("livelight.snapshot.bytes").description("Size of one serialised room view")
+                .baseUnit("bytes").tag("audience", audience.name().toLowerCase())
+                .serviceLevelObjectives(Metrics.SIZE_BUCKETS).register(meters).record(message.length());
+        return message;
     }
 
     private static CohostStore.Cohost cohost(Snapshot snapshot, LiveAccess.Grant grant) {
@@ -399,7 +437,7 @@ public class RoomPublisher {
     }
 
     private String message(Snapshot s, Object view, boolean degraded) {
-        RoomEvents.Event cause = s.events().isEmpty() ? null : s.events().getLast();
+        RoomEvents.Event cause = s.cause();
         return json.writeValueAsString(new Event(1, "event", "room.snapshot", cause == null ? null : cause.id(), s.room().code(),
                 s.room().version(), clock.millis(), cause == null ? null : cause.commandId(), view, degraded, instance));
     }

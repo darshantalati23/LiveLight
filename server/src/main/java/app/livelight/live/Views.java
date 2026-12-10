@@ -1,13 +1,16 @@
 package app.livelight.live;
 
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import app.livelight.crew.CohostStore;
 import app.livelight.participant.Participant;
@@ -15,10 +18,12 @@ import app.livelight.participant.TeamService;
 import app.livelight.room.Room;
 import app.livelight.room.RoomEvents;
 import app.livelight.room.Stage;
+import app.livelight.room.StageService;
 import app.livelight.room.Timer;
 import app.livelight.round.Attempt;
 import app.livelight.round.RoundStore;
 import app.livelight.scoring.ScoreEntry;
+import app.livelight.scoring.ScoreService;
 import app.livelight.scoring.Standings;
 import app.livelight.session.Permission;
 
@@ -29,16 +34,52 @@ import app.livelight.session.Permission;
  */
 public final class Views {
 
-    /** One consistent read of everything the views need. */
+    /**
+     * One consistent read of everything the views need. Its size depends on the roster and the
+     * stages, not on how many questions have been played: see SnapshotLoader.
+     *
+     * @param totals     stage id → contestant id → points, added up from the whole ledger
+     * @param rosters    frozen rosters of completed stages (IND-07)
+     * @param cause      the newest event, which produced this version; null for a room with none
+     * @param desk       recent history for organisers; null when no organiser is being sent this
+     * @param buzzCounts each player's accepted presses; empty when no player is being sent this
+     */
     public record Snapshot(Room room, Stage stage, Attempt attempt, Set<UUID> excluded, List<Participant> participants,
-                           List<ScoreEntry> scores, List<RoomEvents.Event> events, List<TeamService.Team> teams,
-                           List<Stage> stages, Map<UUID, Set<UUID>> qualifiers, List<Attempt.Buzz> queue,
-                           List<RoundStore.Previous> previous, List<CohostStore.Cohost> cohosts) {
+                           Map<UUID, Map<UUID, Long>> totals, List<TeamService.Team> teams,
+                           List<Stage> stages, Map<UUID, Set<UUID>> qualifiers, Map<UUID, StageService.Roster> rosters,
+                           List<Attempt.Buzz> queue, List<RoundStore.Previous> previous, List<CohostStore.Cohost> cohosts,
+                           RoomEvents.Event cause, Desk desk, Map<UUID, Long> buzzCounts) {
 
-        /** The same room with other people and scores, for replaying an earlier moment. */
-        public Snapshot at(List<Participant> then, List<ScoreEntry> entries) {
-            return new Snapshot(room, stage, attempt, excluded, then, entries, events, teams, stages, qualifiers, queue, previous, cohosts);
+        /**
+         * The same room as it stood after event `seq`, for replay: the people and totals of
+         * that moment, and only the rosters frozen by then.
+         */
+        public Snapshot at(long seq, List<Participant> then, Map<UUID, Map<UUID, Long>> totalsThen) {
+            Map<UUID, StageService.Roster> frozen = rosters.entrySet().stream().filter(e -> e.getValue().fromSeq() <= seq)
+                    .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+            return new Snapshot(room, stage, attempt, excluded, then, totalsThen, teams, stages, qualifiers, frozen, queue, previous,
+                    cohosts, cause, null, Map.of());
         }
+
+        /** Points by contestant in one stage, or over the whole event for null. */
+        Map<UUID, Long> totalsIn(Stage scope) {
+            if (scope != null) return totals.getOrDefault(scope.id(), Map.of());
+            Map<UUID, Long> sum = new HashMap<>();
+            totals.values().forEach(byContestant -> byContestant.forEach((c, points) -> sum.merge(c, points, Long::sum)));
+            return sum;
+        }
+    }
+
+    /**
+     * What an organiser's desk shows of the history: bounded, newest last.
+     *
+     * @param scores     the newest score changes, at most SnapshotLoader.RECENT
+     * @param scoreCount how many there are in all; the rest are paged through DeskController
+     * @param undoable   what "Undo last" would take back, however old
+     * @param outcomes   question number → "answered" or "missed", for the active stage
+     */
+    public record Desk(List<ScoreService.Line> scores, long scoreCount, ScoreService.Line undoable, List<RoomEvents.Event> log,
+                       Map<Integer, String> outcomes, int judgedQuestions) {
     }
 
     /** Who is connected right now. Lives in memory, not in the database. */
@@ -85,15 +126,37 @@ public final class Views {
                                boolean spectators, int questionSeconds, int answerSeconds, Scoring scoring) {
     }
 
+    /** @param reversed a later undo took this entry back. Empty fields are left out of the message. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Score(UUID id, long seq, UUID participantId, int question, int delta, String action, String note, long at, UUID reverses,
-                        UUID contestantId, UUID stageId, UUID roundId, UUID buzzId, UUID recordedBy, String by) {
+                        UUID contestantId, UUID stageId, UUID roundId, UUID buzzId, UUID recordedBy, String by, boolean reversed) {
+
+        public static Score of(ScoreService.Line line) {
+            ScoreEntry e = line.entry();
+            return new Score(e.id(), e.seq(), e.participantId(), e.question(), e.delta(), e.action(), e.note(), e.at().toEpochMilli(),
+                    e.reversesId(), e.contestantId(), e.stageId(), e.roundId(), e.buzzId(), e.recordedBy(), line.by(), line.reversed());
+        }
     }
 
     /** Who is looking, when it is a co-host. Null for the host. */
     public record You(UUID id, String name, String role, List<String> permissions) {
     }
 
-    public record LogLine(long seq, long at, String kind, RoomEvents.Data data) {
+    public record LogLine(long seq, long at, String kind, LogData data) {
+    }
+
+    /**
+     * What the desk shows of one line of history: the fields its screens read, without the
+     * ones kept for reports and replay (actor, attempt, people, team, action), which the
+     * timeline still serves in full. Empty fields are left out of the message.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record LogData(String text, String by, int question, int attempt, String phase, boolean practice, UUID participantId,
+                          String result, UUID stageId) {
+
+        static LogData of(RoomEvents.Data d) {
+            return new LogData(d.text(), d.by(), d.question(), d.attempt(), d.phase(), d.practice(), d.participantId(), d.result(), d.stageId());
+        }
     }
 
     /** For players. `buzzes` counts their own accepted presses. */
@@ -104,10 +167,18 @@ public final class Views {
     public record PublicView(Game game, List<Person> people, List<TeamName> teams) {
     }
 
+    /**
+     * @param scores          the newest score changes only; `scoreCount` says how many exist
+     * @param log             the newest lines of the history only; the replay pages hold all of it
+     * @param undoable        the entry "Undo last" takes back, or null
+     * @param outcomes        "answered" or "missed" by question number, for the active stage
+     * @param judgedQuestions questions with at least one judged answer, over the whole event
+     */
     public record HostView(Game game, HostSettings settings, List<HostPerson> people, List<Score> scores, List<LogLine> log,
                            List<TeamService.Team> teams, List<Stage> stages, Map<UUID, List<Standings.Row>> stageBoards,
                            List<BuzzView> queue, List<RoundStore.Previous> previous, boolean selfSelectTeams, int eligibleCount,
-                           You you, List<CohostStore.Cohost> cohosts, boolean owned) {
+                           You you, List<CohostStore.Cohost> cohosts, boolean owned, long scoreCount, Score undoable,
+                           Map<Integer, String> outcomes, int judgedQuestions) {
     }
 
     private Views() {
@@ -125,28 +196,28 @@ public final class Views {
 
     private static HostView desk(Snapshot s, Presence presence, boolean withScores, boolean withLog, You you, List<CohostStore.Cohost> cohosts) {
         boolean visible = withScores || scoresVisible(s);
-        Map<Long, String> authors = s.events().stream().filter(e -> e.data().by() != null)
-                .collect(Collectors.toMap(RoomEvents.Event::seq, e -> e.data().by()));
         Room r = s.room();
         Stage stage = s.stage();
+        Desk d = Objects.requireNonNull(s.desk(), "A desk needs a snapshot loaded with Needs.desk");
         return new HostView(game(s, presence, visible, true),
                 new HostSettings(r.capacity(), r.lateJoin(), r.requireApproval(), r.passcodeHash() != null, r.spectators(),
                         r.questionSeconds(), r.answerSeconds(),
                         new Scoring(stage.pointsCorrect(), stage.pointsIncorrect(), stage.pointsPartial())),
                 s.participants().stream().map(p -> new HostPerson(p.id(), p.name(), lower(p.status()), p.ready(),
                         presence.players().contains(p.id()), p.joinedAt(), p.teamId())).toList(),
-                !withScores ? List.of() : s.scores().stream().map(e -> new Score(e.id(), e.seq(), e.participantId(), e.question(), e.delta(), e.action(),
-                        e.note(), e.at().toEpochMilli(), e.reversesId(), e.contestantId(), e.stageId(), e.roundId(), e.buzzId(), e.recordedBy(),
-                        authors.getOrDefault(e.seq(), "Host"))).toList(),
-                !withLog ? List.of() : s.events().stream().filter(e -> e.kind() != RoomEvents.Kind.QUIET)
+                !withScores ? List.of() : d.scores().stream().map(Score::of).toList(),
+                !withLog ? List.of() : d.log().stream()
                         .filter(e -> withScores || e.kind() != RoomEvents.Kind.SCORE && e.kind() != RoomEvents.Kind.JUDGE)
-                        .map(e -> new LogLine(e.seq(), e.at().toEpochMilli(), lower(e.kind()), e.data())).toList(),
+                        .map(e -> new LogLine(e.seq(), e.at().toEpochMilli(), lower(e.kind()), LogData.of(e.data()))).toList(),
                 s.teams(), s.stages(), s.stages().stream().filter(t -> visible && t.status() != Stage.Status.UPCOMING)
                         .collect(Collectors.toMap(Stage::id, t -> standings(s, t))),
                 s.queue().stream().map(b -> buzz(s, b, visible)).toList(), s.previous(), r.selfSelectTeams(),
                 (int) s.participants().stream().filter(p -> blocked(s, p) == null)
                         .map(p -> TeamService.contestant(r, p)).distinct().count(),
-                you, cohosts, r.ownerId() != null);
+                you, cohosts, r.ownerId() != null,
+                withScores ? d.scoreCount() : 0, withScores && d.undoable() != null ? Score.of(d.undoable()) : null,
+                // Which questions were answered says something about results: only for those who see scores.
+                withScores ? d.outcomes() : Map.of(), withScores ? d.judgedQuestions() : 0);
     }
 
     static PublicView forPublic(Snapshot s, Presence presence) {
@@ -158,8 +229,6 @@ public final class Views {
 
     static ParticipantView participant(Snapshot s, Presence presence, UUID id) {
         Participant me = s.participants().stream().filter(p -> p.id().equals(id)).findFirst().orElseThrow();
-        Predicate<RoomEvents.Event> mine = e -> e.kind() == RoomEvents.Kind.BUZZ && !e.data().practice()
-                && id.equals(e.data().participantId());
         // Until approved, and after removal, a player learns nothing about the game.
         boolean inGame = me.competing();
         UUID contestant = TeamService.contestant(s.room(), me);
@@ -171,7 +240,7 @@ public final class Views {
         if (reason == null && position != null) reason = s.room().teamPlay() ? "Your team has already buzzed" : "You have already buzzed";
         return new ParticipantView(game(s, presence, inGame && scoresVisible(s), inGame),
                 new Me(me.id(), me.name(), lower(me.status()), me.ready(), me.teamId(), teamName(s, me.teamId()), reason, position, self),
-                s.events().stream().filter(mine).count(),
+                s.buzzCounts().getOrDefault(me.id(), 0L),
                 self ? s.teams().stream().map(t -> new TeamName(t.id(), t.name())).toList() : List.of());
     }
 
@@ -232,23 +301,32 @@ public final class Views {
         return id == null ? null : TeamService.require(s.teams(), id).name();
     }
 
-    /** @param stage null for the whole event */
+    /**
+     * The same table for live screens, reports, downloads and replay, so they cannot disagree.
+     * A completed stage with a frozen roster lists exactly that roster (IND-07); anything else
+     * is worked out from the people in the snapshot. Names are always today's: a rename shows
+     * everywhere, including in earlier stages and replays, and is documented as such.
+     *
+     * @param stage null for the whole event
+     */
     public static List<Standings.Row> standings(Snapshot s, Stage stage) {
-        List<ScoreEntry> entries = stage == null ? s.scores() : s.scores().stream().filter(e -> stage.id().equals(e.stageId())).toList();
-        Set<UUID> scored = entries.stream().map(ScoreEntry::contestantId).collect(Collectors.toSet());
-        Set<UUID> occupied = s.participants().stream().filter(Participant::competing).map(Participant::teamId)
-                .filter(Objects::nonNull).collect(Collectors.toSet());
-        List<Standings.Contestant> contestants = s.room().teamPlay()
-                ? s.teams().stream().filter(t -> occupied.contains(t.id()) || scored.contains(t.id()))
-                        .map(t -> new Standings.Contestant(t.id(), t.name())).toList()
-                : s.participants().stream().filter(p -> p.competing()
-                                || (stage != null && stage.status() == Stage.Status.COMPLETED && scored.contains(p.id())))
-                        .map(p -> new Standings.Contestant(p.id(), p.name())).toList();
-        if (stage != null && stage.ordinal() > 1) {
-            Set<UUID> qualified = s.qualifiers().getOrDefault(stage.id(), Set.of());
-            contestants = contestants.stream().filter(c -> qualified.contains(c.id())).toList();
+        Map<UUID, Long> totals = s.totalsIn(stage);
+        StageService.Roster roster = stage == null ? null : s.rosters().get(stage.id());
+        List<Standings.Contestant> contestants;
+        if (roster != null) {
+            // Anyone with points in the stage is listed too. In practice they are on the roster
+            // already: points can only be added to the active stage's contestants.
+            Set<UUID> ids = new HashSet<>(roster.contestants());
+            ids.addAll(totals.keySet());
+            Map<UUID, String> names = new HashMap<>();
+            if (s.room().teamPlay()) s.teams().forEach(t -> names.put(t.id(), t.name()));
+            else s.participants().forEach(p -> names.put(p.id(), p.name()));
+            contestants = ids.stream().filter(names::containsKey).map(id -> new Standings.Contestant(id, names.get(id))).toList();
+        } else {
+            contestants = Standings.contestants(s.room().teamPlay(), stage, s.participants(), s.teams(), totals.keySet(),
+                    stage == null ? Set.of() : s.qualifiers().getOrDefault(stage.id(), Set.of()));
         }
-        return Standings.rank(contestants, entries);
+        return Standings.rankTotals(contestants, totals);
     }
 
     private static Long millis(Instant instant) {
