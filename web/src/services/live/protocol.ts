@@ -71,7 +71,7 @@ export interface WireView {
     answerSeconds: number
     scoring: ScoringRules
   }
-  scores?: (Omit<ScoreEntry, 'by' | 'contestantId' | 'stageId'> & { by?: string; contestantId?: string; stageId?: string })[]
+  scores?: WireScore[]
   log?: { seq: number; at: number; kind: LogKind; data: { text: string; by: string; question: number; attempt: number; phase: Phase; practice: boolean; participantId: string | null; result: LogEntry['result'] | null; stageId?: string } }[]
   teams?: (Pick<Team, 'id' | 'name'> & Partial<Team>)[]
   stages?: WireStage[]
@@ -83,7 +83,13 @@ export interface WireView {
   you?: Room['you'] | null
   cohosts?: Cohost[]
   owned?: boolean
+  scoreCount?: number
+  undoable?: WireScore | null
+  outcomes?: Record<string, 'answered' | 'missed'>
+  judgedQuestions?: number
 }
+
+export type WireScore = Omit<ScoreEntry, 'by' | 'contestantId' | 'stageId'> & { by?: string; contestantId?: string; stageId?: string }
 
 export type ServerMessage =
   | { kind: 'ack'; commandId: string; status: 'accepted' | 'rejected'; code: RejectionCode | null; detail: string | null; roomVersion: number; serverTime: number }
@@ -100,6 +106,11 @@ export interface Secrets {
 const STAGE = 'main'
 
 /** @param clockOffset server time minus this device's time, so countdowns agree on every screen */
+/** One ledger entry as the desk and the score-history pages send it. */
+export function toScore(s: WireScore, stageId: string): ScoreEntry {
+  return { ...s, contestantId: s.contestantId ?? s.participantId ?? '', stageId: s.stageId ?? stageId, by: s.by ?? 'Host' }
+}
+
 export function toRoom(view: WireView, secrets: Secrets, clockOffset: number): Room {
   const { game, me, settings } = view
   const person = (p: WirePerson): Participant => ({
@@ -165,7 +176,11 @@ export function toRoom(view: WireView, secrets: Secrets, clockOffset: number): R
       buzzes: queue.map((b) => ({ ...b, contestantId: b.contestantId ?? b.participantId, points: b.points ?? undefined })),
     },
     timer: game.timer && { ...game.timer, endsAt: game.timer.endsAt && game.timer.endsAt - clockOffset },
-    scores: (view.scores ?? []).map((s) => ({ ...s, contestantId: s.contestantId ?? s.participantId ?? '', stageId: s.stageId ?? stageId, by: s.by ?? 'Host' })),
+    scores: (view.scores ?? []).map((s) => toScore(s, stageId)),
+    scoreCount: view.scoreCount,
+    undoable: view.undoable === undefined ? undefined : view.undoable && toScore(view.undoable, stageId),
+    questionOutcomes: view.outcomes && Object.fromEntries(Object.entries(view.outcomes).map(([q, o]) => [Number(q), o])),
+    judgedQuestions: view.judgedQuestions,
     standings: mapRows(game.standings ?? []),
     stageBoards: Object.fromEntries(Object.entries(view.stageBoards ?? { [stageId]: game.stageStandings ?? [] }).map(([id, rows]) => [id, mapRows(rows)])),
     myEligibility: me?.buzzBlocked === undefined ? undefined : { blocked: me.buzzBlocked, position: me.queuePosition ?? null, selfSelectTeams: !!me.selfSelectTeams },

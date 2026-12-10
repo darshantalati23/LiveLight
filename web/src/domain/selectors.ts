@@ -148,9 +148,11 @@ export function buzzLabel(room: Room, buzz: Buzz): { name: string; team: string 
 }
 
 export const reversedIds = (scores: ScoreEntry[]) =>
-  new Set(scores.map((s) => s.reverses).filter((id): id is string => !!id))
+  new Set(scores.flatMap((s) => [s.reverses, s.reversed ? s.id : null]).filter((id): id is string => !!id))
 
+/** The live server names it, since its desk holds only recent entries; the demonstration works it out. */
 export const lastUndoable = (room: Room): ScoreEntry | undefined => {
+  if (room.undoable !== undefined) return room.undoable ?? undefined
   const reversed = reversedIds(room.scores)
   return [...room.scores].reverse().find((s) => s.action !== 'undo' && !reversed.has(s.id))
 }

@@ -15,6 +15,11 @@ type Tab = 'scores' | 'people' | 'stages' | 'screen' | 'crew'
 /** Outcome of each finished question in a stage, rebuilt from history. */
 function questionOutcomes(room: Room, stageId: string) {
   const outcomes = new Map<number, 'answered' | 'missed'>()
+  // A live desk holds only recent history; the server sums up the active stage instead.
+  if (room.questionOutcomes && stageId === room.activeStageId) {
+    for (const [question, outcome] of Object.entries(room.questionOutcomes)) outcomes.set(Number(question), outcome)
+    return outcomes
+  }
   for (const entry of room.log) {
     if (entry.stageId !== stageId || entry.practice) continue
     if (entry.phase === 'resolved') {

@@ -240,4 +240,6 @@ export interface Moment {
   stage: string | null
   standings: Row[]
   presses: { position: number; name: string; contestant: string; offsetMs: number; result: string | null }[]
+  /** Team membership at this moment is partly today's: it changed before the server recorded which team. */
+  partial?: boolean
 }

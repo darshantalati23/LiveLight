@@ -13,7 +13,7 @@ export function Results() {
   const [editing, setEditing] = useState(false)
   const rows = standings(room)
   const winners = rows.filter((r) => r.rank === 1)
-  const questions = new Set(room.log.filter((l) => l.kind === 'judge' && !l.practice).map((l) => `${l.stageId}:${l.question}`)).size
+  const questions = room.judgedQuestions ?? new Set(room.log.filter((l) => l.kind === 'judge' && !l.practice).map((l) => `${l.stageId}:${l.question}`)).size
 
   return (
     <main className="page results">
