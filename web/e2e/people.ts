@@ -3,6 +3,35 @@ import type { Browser, Page } from '@playwright/test'
 import { expect } from './backend'
 
 /** A separate browser context: its own cookies and storage, like another person's device. */
+/**
+ * Lets a test hold back the room states one page is sent, so that its screen stays a step behind
+ * on purpose: the order of two people's actions is then decided by the test, not by timing.
+ * Acknowledgements and heartbeats always pass. Call before the page opens its live connection.
+ */
+export async function holdable(page: Page) {
+  let holding = false
+  const held: string[] = []
+  let deliver: (m: string) => void = () => {}
+  await page.routeWebSocket(/\/live\?/, (ws) => {
+    const server = ws.connectToServer()
+    deliver = (m) => ws.send(m)
+    ws.onMessage((m) => server.send(m))
+    server.onMessage((m) => {
+      if (holding && typeof m === 'string' && m.includes('"type":"room.snapshot"')) held.push(m)
+      else ws.send(m)
+    })
+  })
+  return {
+    hold: () => {
+      holding = true
+    },
+    release: () => {
+      holding = false
+      held.splice(0).forEach((m) => deliver(m))
+    },
+  }
+}
+
 export async function device(browser: Browser, baseURL: string | undefined, width = 1366, height = 800): Promise<Page> {
   const context = await browser.newContext({ baseURL, viewport: { width, height } })
   return context.newPage()
