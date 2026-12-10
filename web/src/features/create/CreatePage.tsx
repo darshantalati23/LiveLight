@@ -36,7 +36,8 @@ interface Draft {
   scoring: ScoringRules
   mode: BuzzMode
   stages: StageDraft[]
-  teams: string
+  /** One entry per team, exactly as typed: commas, apostrophes and emoji are part of a name (IND-05). */
+  teams: string[]
   questions: number
 }
 
@@ -46,12 +47,26 @@ const BLANK: Draft = {
   scoring: DEFAULT_SCORING,
   mode: 'classic',
   stages: [],
-  teams: 'Team A, Team B, Team C, Team D',
+  teams: ['Team A', 'Team B', 'Team C', 'Team D'],
   questions: 10,
 }
 
 // Each build keeps its own draft.
 const DRAFT_KEY = isDemo ? 'livelight:draft' : 'livelight:live-draft'
+
+/**
+ * What an unfinished form keeps across a reload, in this tab only. Never the room passcode
+ * (IND-08): it lives in the form's memory until the room is created, and is gone after a reload.
+ */
+function storable(draft: Draft): Draft {
+  return { ...draft, config: { ...draft.config, passcode: '' } }
+}
+
+/** A draft saved by an earlier version: team names as one comma-separated string, maybe a passcode. */
+function restore(saved: Partial<Omit<Draft, 'teams'>> & { teams?: string | string[] }): Draft {
+  const teams = typeof saved.teams === 'string' ? saved.teams.split(',').map((t) => t.trim()).filter(Boolean) : saved.teams
+  return storable({ ...BLANK, ...saved, config: { ...BLANK.config, ...saved.config }, teams: teams?.length ? teams : BLANK.teams })
+}
 
 /** Fills the form from a saved event or template. */
 function fromSetup(s: RoomSetup): Draft {
@@ -69,8 +84,7 @@ function fromSetup(s: RoomSetup): Draft {
     mode: first.mode,
     questions: first.questions,
     stages: rest.map((t) => ({ name: t.name, mode: t.mode, questions: t.questions, advance: t.qualifyCount, scoring: t.scoring, teamPolicy: t.teamPolicy, captureWindowMs: t.captureMs })),
-    // The form separates names with commas.
-    teams: s.teamNames.map((t) => t.replaceAll(',', ' ')).join(', ') || BLANK.teams,
+    teams: s.teamNames.length ? [...s.teamNames] : BLANK.teams,
   }
 }
 
@@ -85,12 +99,16 @@ function initialDraft(from: string | null): Draft {
       mode: first.mode,
       questions: first.questions,
       stages: rest.map(({ name, mode, questions, advance }) => ({ name, mode, questions, advance })),
-      teams: room.teams.map((t) => t.name).join(', ') || BLANK.teams,
+      teams: room.teams.length ? room.teams.map((t) => t.name) : BLANK.teams,
     }
   }
   try {
     const saved = sessionStorage.getItem(DRAFT_KEY)
-    return saved ? { ...BLANK, ...(JSON.parse(saved) as Draft) } : BLANK
+    if (!saved) return BLANK
+    const draft = restore(JSON.parse(saved))
+    // Rewrites a draft from before Phase 5 at once, so a stored passcode does not outlive this page load.
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
+    return draft
   } catch {
     return BLANK
   }
@@ -147,7 +165,13 @@ function CreateForm({ initial, template }: { initial: () => Draft; template?: Te
   const nameRef = useRef<HTMLInputElement>(null)
   useTitle('Create a competition')
 
-  useEffect(() => sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft)), [draft])
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(storable(draft)))
+    } catch {
+      // Private browsing or full storage: the form still works, it just is not kept.
+    }
+  }, [draft])
 
   const { config, scoring, advanced } = draft
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
@@ -155,7 +179,8 @@ function CreateForm({ initial, template }: { initial: () => Draft; template?: Te
   const setScoring = (patch: Partial<ScoringRules>) => setDraft((d) => ({ ...d, scoring: { ...d.scoring, ...patch } }))
   const setStage = (i: number, patch: Partial<StageDraft>) => set({ stages: draft.stages.map((s, j) => (i === j ? { ...s, ...patch } : s)) })
 
-  const teamNames = [...new Set(draft.teams.split(',').map((t) => t.trim()).filter(Boolean))]
+  const teamNames = [...new Set(draft.teams.map((t) => t.trim()).filter(Boolean))]
+  const setTeam = (i: number, name: string) => set({ teams: draft.teams.map((t, j) => (i === j ? name : t)) })
   const team = config.participation === 'team'
   // Quick play ignores anything configured in the advanced sections.
   const effective: Draft = advanced
@@ -176,7 +201,7 @@ function CreateForm({ initial, template }: { initial: () => Draft; template?: Te
     return {
       config: { ...effective.config, lateJoin: (isDemo || !team) && effective.config.lateJoin, name: config.name.trim(), capacity: Math.max(2, effective.config.capacity || DEFAULT_CONFIG.capacity) },
       stages: stageDrafts.map((s, i) => makeStage(`st${i + 1}`, s.name.trim() || `Stage ${i + 1}`, { ...s, questions: Math.max(1, s.questions || 10), scoring: s.scoring ?? effective.scoring })),
-      teamNames: teamNames.length >= 2 ? teamNames : BLANK.teams.split(', '),
+      teamNames: teamNames.length >= 2 ? teamNames : BLANK.teams,
       hostName: 'Host',
     }
   }
@@ -318,9 +343,19 @@ function CreateForm({ initial, template }: { initial: () => Draft; template?: Te
 
               {team && (
                 <Group title="Teams" summary={`${teamNames.length} teams`}>
-                  <Field label="Team names" hint="Separate with commas. At least two." error={teamNames.length < 2 ? 'Add at least two team names, or the default four are used.' : undefined}>
-                    {(p) => <input {...p} className="input" value={draft.teams} onChange={(e) => set({ teams: e.target.value })} />}
-                  </Field>
+                  <fieldset className="create__teams">
+                    <legend>Team names</legend>
+                    <p className="small muted">At least two. Names are used exactly as typed.</p>
+                    {draft.teams.map((name, i) => (
+                      <div key={i} className="row">
+                        <input className="input" aria-label={`Team ${i + 1} name`} value={name} maxLength={100} onChange={(e) => setTeam(i, e.target.value)} />
+                        <Button size="sm" variant="quiet" aria-label={`Remove team ${i + 1}`} disabled={draft.teams.length <= 1}
+                          onClick={() => set({ teams: draft.teams.filter((_, j) => j !== i) })}>Remove</Button>
+                      </div>
+                    ))}
+                    {teamNames.length < 2 && <p className="small" role="alert">Add at least two team names, or the default four are used.</p>}
+                    <Button size="sm" icon="plus" onClick={() => set({ teams: [...draft.teams, ''] })}>Add a team</Button>
+                  </fieldset>
                   <Field label="Who may buzz">
                     {(p) => (
                       <select {...p} className="select" value={config.teamPolicy} onChange={(e) => setConfig({ teamPolicy: e.target.value as TeamPolicy })}>

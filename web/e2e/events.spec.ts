@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import { expect, SETUP_CODE, test } from './backend'
-import { buzz, createRoom, device, join, key, says } from './people'
+import { buzz, createRoom, device, join, key, says, teamNames } from './people'
 
 const PASSWORD = 'correct horse battery'
 
@@ -177,7 +177,7 @@ test('D and E: a team event reports, exports and replays what the ledger says', 
   const code = await createRoom(host, 'House cup', async () => {
     await host.getByText('Teams', { exact: true }).first().click()
     await host.locator('summary', { hasText: 'Team names' }).or(host.locator('summary', { hasText: /^Teams/ })).first().click()
-    await host.getByLabel('Team names').fill('Reds, Blues')
+    await teamNames(host, ['Reds', 'Blues'])
     await host.getByLabel('Players choose their own team').check()
   })
   await join(asha, code, 'Asha', 'You can’t buzz')

@@ -27,6 +27,14 @@ export async function join(player: Page, code: string, name: string, waiting = '
   await expect(says(player)).toHaveText(waiting)
 }
 
+/** Fills the create form's team names, one field each (they were one comma-separated field until IND-05). */
+export async function teamNames(host: Page, names: string[]) {
+  const fields = host.getByLabel(/^Team \d+ name$/)
+  while ((await fields.count()) > names.length) await host.getByRole('button', { name: `Remove team ${await fields.count()}` }).click()
+  while ((await fields.count()) < names.length) await host.getByRole('button', { name: 'Add a team' }).click()
+  for (const [i, name] of names.entries()) await host.getByLabel(`Team ${i + 1} name`).fill(name)
+}
+
 export const says = (player: Page) => player.locator('.phone__state h1')
 /** Matched from the start, because "Open buzzer" is also part of "Reopen buzzer". */
 export const key = (host: Page, name: string) => host.locator('.desk__deck').getByRole('button', { name: new RegExp(`^${name}`) })

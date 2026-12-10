@@ -21,7 +21,7 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }], ...(process.env.CI ? [['github'] as const] : [])],
   use: { trace: 'retain-on-failure' },
   projects: cluster ? [{ name: 'cluster', testMatch: 'cluster.spec.ts', use: { ...desktop, baseURL: cluster } }] : [
-    { name: 'live', testMatch: ['live.spec.ts', 'events.spec.ts'], use: { ...desktop, baseURL: 'http://localhost:4173' } },
+    { name: 'live', testMatch: ['live.spec.ts', 'events.spec.ts', 'drafts.spec.ts'], use: { ...desktop, baseURL: 'http://localhost:4173' } },
     { name: 'demo', testMatch: 'demo.spec.ts', use: { ...desktop, baseURL: 'http://localhost:4174' } },
   ],
   webServer: cluster ? undefined : [
