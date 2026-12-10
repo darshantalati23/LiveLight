@@ -34,4 +34,5 @@ check 'oversized requests are refused'     '^HTTP/[0-9.]+ 413'                  
 check 'live connections get through'       '^HTTP/1.1 101'                       --http1.1 --max-time 3 "$site/api/v1/rooms/00000/live?role=display" -H "Origin: $site" $upgrade
 check 'other sites cannot connect'         '^HTTP/1.1 403'                       --http1.1 --max-time 3 "$site/api/v1/rooms/00000/live?role=display" -H 'Origin: https://elsewhere.example' $upgrade
 check 'server internals are not published' '<div id="root">'                     "$site/actuator/env"
+check 'metrics are not published'          '<div id="root">'                     "$site/actuator/prometheus"
 exit $failed

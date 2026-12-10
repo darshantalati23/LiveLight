@@ -1,0 +1,82 @@
+# A few alerts that each mean "someone should look now". Thresholds come from the Phase 5
+# measurements in docs/performance-results.md: in normal play the outbox empties in well under
+# a second, commands never fail unexpectedly, and pools never queue. Every alert is silenced
+# while the platform is in maintenance (livelight_maintenance = 1), so planned restarts stay quiet.
+groups:
+  - name: livelight
+    rules:
+      - alert: LiveLightNoReplica
+        expr: absent(up{job="livelight"} == 1)
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: No LiveLight replica answers its scrape. The site is down.
+
+      - alert: LiveLightReplicaMissing
+        # Each replica counts the peers it hears through Redis. Fewer than configured means a replica
+        # is down, or one is cut off from Redis. Docker removes a dead container from DNS, so `up` alone would not see it.
+        expr: min(livelight_replicas_heard) < max(livelight_replicas_expected) unless on() max(livelight_maintenance) == 1
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: A replica hears fewer replicas than configured.
+
+      - alert: LiveLightOutboxBehind
+        expr: max(livelight_outbox_oldest_age_seconds) > 5 unless on() max(livelight_maintenance) == 1
+        for: 15s
+        labels: { severity: warning }
+        annotations:
+          summary: A committed change has waited over 5 s to be announced. Screens on other replicas may lag.
+
+      - alert: LiveLightOutboxStuck
+        expr: max(livelight_outbox_oldest_age_seconds) > 30 unless on() max(livelight_maintenance) == 1
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: Changes are not being announced through Redis. Screens catch up only by polling the database.
+
+      - alert: LiveLightCommandErrors
+        # Unexpected failures only. A late or ineligible press is an ordinary refusal (outcome="rejected").
+        expr: sum(rate(livelight_command_seconds_count{outcome="error"}[2m])) > 0.05 unless on() max(livelight_maintenance) == 1
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: Commands are failing with unexpected errors.
+
+      - alert: LiveLightDatabaseWaits
+        # Requests waiting for a pooled connection, or any timing out. See docs/adr/0030 for the budget.
+        expr: (max(hikaricp_connections_pending) > 0 or sum(increase(hikaricp_connections_timeout_total[2m])) > 0) unless on() max(livelight_maintenance) == 1
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: Requests are queueing for database connections.
+
+      - alert: LiveLightDatabaseNearlyFull
+        expr: max(livelight_db_connections) / max(livelight_db_connections_max) > 0.85
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: PostgreSQL is using over 85% of its connections.
+
+      - alert: LiveLightRedisDegraded
+        expr: min(livelight_redis_subscription_healthy) < 1 unless on() max(livelight_maintenance) == 1
+        for: 20s
+        labels: { severity: warning }
+        annotations:
+          summary: A replica cannot hear Redis. It stays correct but its screens update by polling, about a second late.
+
+      - alert: LiveLightMemoryPressure
+        # Live data left after a full collection, against the most the old generation may hold.
+        expr: max(jvm_gc_live_data_size_bytes / jvm_gc_max_data_size_bytes) > 0.85
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: A replica's heap stays over 85% full after collections.
+
+      - alert: LiveLightSlowClients
+        # One socket's queue near its limit of 64. Usually one bad network; many at once suggests the server.
+        expr: max(livelight_websocket_queue_max) > 48
+        for: 1m
+        labels: { severity: info }
+        annotations:
+          summary: A client is falling behind and will be disconnected to reconnect.

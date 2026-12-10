@@ -1,0 +1,24 @@
+# Scrapes every LiveLight replica on its private management port. See docs/observability.md.
+global:
+  # Often enough to see a contested question; cheap at this scale (a few hundred series per replica).
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  - job_name: livelight
+    metrics_path: /actuator/prometheus
+    # Docker's DNS answers "server" with one address per running replica, so a replica that is
+    # added, restarted or replaced is found again within refresh_interval, whatever its new address.
+    dns_sd_configs:
+      - names: [server]
+        type: A
+        port: 9090
+        refresh_interval: 5s
+
+  # Prometheus itself, so a broken scrape shows up as a fact rather than as silence.
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]
