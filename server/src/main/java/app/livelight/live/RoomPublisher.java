@@ -118,6 +118,7 @@ public class RoomPublisher {
     private final String instance;
     private final Counter repaired;
     private final Counter opened;
+    private final Counter accessRetries;
     private final Timer loadTimer;
     private final Timer broadcastTimer;
     private final MeterRegistry meters;
@@ -138,6 +139,8 @@ public class RoomPublisher {
         this.instance = settings.diagnostics() ? settings.instance() : null;
         this.repaired = Counter.builder("livelight.reconcile.repaired").description("Rooms found newer than their screens by reading the database").register(meters);
         this.opened = Counter.builder("livelight.websocket.opened").description("Live connections accepted, reconnections included").register(meters);
+        this.accessRetries = Counter.builder("livelight.access.revalidation.retried")
+                .description("Socket checks after an access change that failed and were retried").register(meters);
         this.loadTimer = Timer.builder("livelight.snapshot.load").description("Reading one consistent snapshot of a room from PostgreSQL")
                 .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
         this.broadcastTimer = Timer.builder("livelight.broadcast")
@@ -173,9 +176,35 @@ public class RoomPublisher {
     public void accessChangedAfterCommit(UUID roomId) {
         outbox.add(roomId, true);
         afterCommit(() -> {
-            Channel channel = channels.get(roomId);
-            if (channel != null) revalidate(roomId, channel);
+            // The change is already committed. Spring hands an exception thrown here to whoever
+            // called commit, so a failed check of this replica's sockets used to make a committed
+            // revocation look failed to the host (P4-004). It is retried instead. Nothing is
+            // weakened meanwhile: the ACCESS note in the outbox reaches every replica, this one
+            // included, and every broadcast checks the sessions again before sending a private view.
+            try {
+                Channel channel = channels.get(roomId);
+                if (channel != null) revalidate(roomId, channel);
+            } catch (RuntimeException e) {
+                log.warn("Could not check the sockets of room {} after an access change; trying again: {}", roomId, e.toString());
+                accessRetries.increment();
+                revalidateLater(roomId, 1_000);
+            }
             publish(roomId);
+        });
+    }
+
+    private void revalidateLater(UUID roomId, long delayMs) {
+        Thread.startVirtualThread(() -> {
+            try {
+                Thread.sleep(delayMs);
+                Channel channel = channels.get(roomId);
+                if (channel != null) revalidate(roomId, channel);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (RuntimeException e) {
+                // The next notice, broadcast or 30-second revalidation tries again.
+                log.warn("Could not check the sockets of room {} again: {}", roomId, e.toString());
+            }
         });
     }
 
