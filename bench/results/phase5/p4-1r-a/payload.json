@@ -1,0 +1,111 @@
+{
+  "base": "http://localhost:8000",
+  "startedAt": "2026-12-10T05:41:59.452Z",
+  "workers": 4,
+  "node": "v22.16.0",
+  "correct": true,
+  "results": [
+    {
+      "workload": "payload",
+      "correct": true,
+      "failedChecks": [],
+      "points": [
+        {
+          "questions": 0,
+          "hostSocketBytes": 2949,
+          "publicSocketBytes": 1183,
+          "hostRestBytes": 2697,
+          "restSnapshotMs": {
+            "n": 10,
+            "p50": 16.8,
+            "p95": 27,
+            "p99": 27,
+            "max": 27
+          },
+          "database": {
+            "statements": 139,
+            "rows": 82,
+            "executionMs": 6.77
+          }
+        },
+        {
+          "questions": 10,
+          "hostSocketBytes": 22708,
+          "publicSocketBytes": 1189,
+          "hostRestBytes": 22455,
+          "restSnapshotMs": {
+            "n": 10,
+            "p50": 13.1,
+            "p95": 26,
+            "p99": 26,
+            "max": 26
+          },
+          "database": {
+            "statements": 138,
+            "rows": 582,
+            "executionMs": 8.94
+          }
+        },
+        {
+          "questions": 40,
+          "hostSocketBytes": 82249,
+          "publicSocketBytes": 1190,
+          "hostRestBytes": 81995,
+          "restSnapshotMs": {
+            "n": 10,
+            "p50": 15.3,
+            "p95": 26,
+            "p99": 26,
+            "max": 26
+          },
+          "database": {
+            "statements": 140,
+            "rows": 2085,
+            "executionMs": 13.05
+          }
+        },
+        {
+          "questions": 100,
+          "hostSocketBytes": 201482,
+          "publicSocketBytes": 1193,
+          "hostRestBytes": 201228,
+          "restSnapshotMs": {
+            "n": 10,
+            "p50": 16.3,
+            "p95": 23.2,
+            "p99": 23.2,
+            "max": 23.2
+          },
+          "database": {
+            "statements": 139,
+            "rows": 5083,
+            "executionMs": 19.41
+          }
+        },
+        {
+          "questions": 200,
+          "hostSocketBytes": 400882,
+          "publicSocketBytes": 1193,
+          "hostRestBytes": 400628,
+          "restSnapshotMs": {
+            "n": 10,
+            "p50": 22.6,
+            "p95": 45.8,
+            "p99": 45.8,
+            "max": 45.8
+          },
+          "database": {
+            "statements": 140,
+            "rows": 10083,
+            "executionMs": 34.38
+          }
+        }
+      ]
+    }
+  ],
+  "database": {
+    "outboxMax": 1,
+    "connectionsMax": 11,
+    "samples": 338
+  }
+}

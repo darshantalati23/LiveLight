@@ -8,7 +8,8 @@
 | Server, unit only | `./mvnw test "-Dtest=BuzzRulesTest,TimerTest,DisplayNameTest,StandingsTest"` | Java 21 |
 | Browsers | `cd web && npx playwright install chromium && npm run e2e` | Java 21, the server jar, a database, Redis |
 | Three replicas in browsers | See [below](#three-replicas-in-a-browser) | Docker |
-| Measurements | `node bench/measure.mjs http://localhost:8000` | Node 22, a running Compose setup |
+| Measurements | `node bench/measure.mjs http://localhost:8000` | Node 22, a running Compose setup. See [benchmarking](benchmarking.md) |
+| Alert rules | `docker run --rm -v "$PWD/deploy/monitoring/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.5.0 test rules /p/alerts.test.yml` | Docker |
 
 GitHub Actions runs all of them on every push, with Chromium, Firefox and WebKit. WebKit skips the demonstration and the lost-phone test, because Playwright cannot cut its sockets. It also starts three replicas with Compose and plays the distributed browser test against them, starts `compose.yaml`, rehearses the hosted setup with HTTPS, a backup and a restore, and looks for known vulnerabilities in what ships (`npm audit`, and OSV-Scanner on the server jar).
 
@@ -51,8 +52,18 @@ The browser tests start the real server jar (`./mvnw package -DskipTests` first)
 | A revoked socket is sent nothing, even by a broadcast already under way | `ClientConnectionTest` |
 | Says when its server cannot hear the others; a reconnect to another server shows its full state | `roomConnection.test.ts` |
 | Live Ranked, team Rebound and a three-stage competition across independent contexts | `e2e/live.spec.ts` |
-| A: template to new event. B: guest event claimed, opened elsewhere. C, G, H: crew, simultaneous judging, removal. D, E: team report, downloads, replay. F: suspension | `e2e/events.spec.ts` |
+| A: template to new event. B: guest event claimed, opened elsewhere. C, G, H: crew, two organisers judging one answer, removal. D, E: team report, downloads, replay. F: suspension | `e2e/events.spec.ts` |
+| A copied event keeps team names with commas, apostrophes and emoji, and its whole setup; a draft never stores the passcode, before or after a reload, and an old draft is cleaned (IND-05, IND-08) | `e2e/drafts.spec.ts` |
+| Metrics only on the management port; nothing else in Actuator; the outbox age is fresh when scraped alone (P4-001, P4-003) | `ObservabilityTest` |
+| Replay rebuilds team membership as of each moment; legacy moments say partial (IND-02). A completed stage keeps its roster; a late joiner cannot qualify; desk, report, download and replay agree (IND-07). The host desk stays flat over 40 questions; every entry is pageable and undoable | `HistoryTest` |
+| Reports and downloads at 49,999, 50,000 and 50,001 answers, the last changing accuracy, standings and counts (LL-005) | `ReportScaleTest` |
+| A failed socket check after a committed revocation is retried and not reported to the committer (P4-004) | `AccessChangeTest` |
+| Queued private states are dropped when a co-host's permissions change; acknowledgements stay | `ClientConnectionTest` |
+| Expired outbox leases are sent behind 5,000 held-back notes, which stay untouched | `OutboxClaimTest` |
+| Alert rules fire, and stay quiet in maintenance | `deploy/monitoring/prometheus/alerts.test.yml` |
 | Organiser and console pages from 360 to 1440 px, without console errors | `e2e/events.spec.ts` |
+
+Two organisers judging one answer is played in a fixed order since Phase 5: the scorer's desk is held one step behind with Playwright's WebSocket routing, so both press Correct on the same answer and the second is told it was already scored. Clicking both at once was a race the test itself could lose on a slow engine (P4-005); true simultaneity is proved against the database by `CohostTest` and `ClusterTest`. The browser fixture waits until the server's ports are free before restarting it, and a server that stops says why: its exit status and the end of `test-results/server.log` are in the failure message.
 
 The suite defaults to Chromium. Run `npx playwright install firefox webkit` and set `LIVELIGHT_BROWSER=firefox` or `LIVELIGHT_BROWSER=webkit` for the other engines. Set `LIVELIGHT_TEST_JAR` when testing a separately built jar, for example one copied from the Compose server. The backend helper binds port 18080, and Vite previews bind ports 4173 and 4174. Run one browser suite at a time.
 
@@ -151,6 +162,21 @@ The first six runs were measured before the independent review's fixes (presence
 - Notes waiting in the outbox stayed under five, so the relay kept up.
 - The spread between runs is large: JVM warm-up, Docker Desktop and the client itself all share the machine. Recovery times depend on whether nginx first tries the dead replica's old address, until it looks the name up again five seconds later.
 - The CI job `cluster` runs a shorter version (five questions) on GitHub's runner and keeps `measurements.json` as an artifact. Those numbers are from a different machine and are not comparable.
+
+## Phase 5 results
+
+On the final commit of the branch, on one Windows machine with Docker Desktop:
+
+| Suite | Result |
+|---|---|
+| `./mvnw verify` | 157 tests, all pass (144 in Phase 4), 6 minutes |
+| `npm run typecheck`, `npm test`, both builds | pass; 44 tests |
+| Browser suite, Chromium | 18 of 18 pass, including `drafts.spec.ts` and the reordered "C, G and H" |
+| Browser suite, Firefox and WebKit | run by CI only; the browsers are not installed on the development machine |
+| `promtool check config`, `promtool test rules` | pass, 10 rules |
+| Monitoring with three replicas, a replica killed, Redis frozen | as expected; see [results](performance-results.md) |
+
+`ClusterTest` failed in 2 of 3 runs on this branch before the presence fix in `Bus` (a replica kept skipping Redis for a few seconds after it came back); with it, 3 of 3 and the full suite pass. One further run failed when a test replica's port was taken at start; the test support now chooses each replica's ports together. Phase 4's `ClusterTest` passed 3 of 3 with the same presence code: its timing missed the window.
 
 ## What this does not show
 

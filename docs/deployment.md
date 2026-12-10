@@ -37,6 +37,17 @@ In Git Bash or on Linux: `SERVER_REPLICAS=3 docker compose up --build --wait`. O
 - The administrator console's overview lists every replica it hears, with its own count of live screens, and says whether this replica hears Redis.
 - `/healthz` is answered by whichever replica nginx picks. To check each one: `docker compose ps` shows every replica's own health check.
 - To see which replica each screen uses, start with `LIVELIGHT_DIAGNOSTICS=true` as well. Live messages then carry `"instance"`, visible in the browser's developer tools under Network, WS. For testing only.
+- For dashboards of every replica, add `--profile monitoring` ([observability](observability.md)). Prometheus finds each replica through Docker's DNS, including one that was just replaced.
+
+**Killing a replica on purpose.** With three running, stop one without warning and watch the others take over:
+
+```powershell
+docker kill livelight-server-2
+```
+
+(`livelight` is the Compose project, the folder's name unless `COMPOSE_PROJECT_NAME` says otherwise; `docker compose ps` shows the names.)
+
+Its phones reconnect to the others within a few seconds and see the room exactly as committed ([measured](performance-results.md#replica-loss)). Bring it back with `docker compose up -d --wait`.
 
 **Kill one and watch the others carry on.** Use a separate project, so your own data stays out of it:
 
@@ -150,6 +161,7 @@ Run these in the `LiveLight` folder.
 |---|---|
 | Update | `git pull --ff-only && sh deploy/update.sh` (backs up first; live screens reconnect within seconds) |
 | Health | `curl https://<site>/healthz`. Point an uptime monitor here too |
+| Dashboards | `docker compose --profile monitoring up -d`, then `ssh -L 3000:127.0.0.1:3000 <server>` and open http://127.0.0.1:3000 |
 | Status and logs | `docker compose ps`, `docker compose logs --tail 100 server` |
 | Stop, keeping data | `docker compose down`. **Never add `-v`: it deletes the database** |
 
@@ -193,6 +205,6 @@ To restore, run `sh deploy/restore.sh backups/<file>.dump`. It loads the copy be
 
 - One machine. A restart interrupts everyone for a few seconds, and losing the machine means restoring a backup. Several replicas on it protect against a crashed process only.
 - nginx keeps its standard limit of 1,024 connections per core, and each live screen uses two. That is about 1,000 screens on two cores.
-- Not load-tested on this hardware.
+- Load-tested only on one development machine ([results](performance-results.md)), not on the hosting hardware.
 - The server signs in to PostgreSQL as its owner. The database answers only to the server.
 - Security updates are yours to install: `sudo apt upgrade` for the machine, and `docker compose build --pull` before an update for the containers.

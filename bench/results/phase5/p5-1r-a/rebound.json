@@ -1,0 +1,257 @@
+{
+  "base": "http://localhost:8000",
+  "startedAt": "2026-12-10T05:47:58.071Z",
+  "workers": 4,
+  "node": "v22.16.0",
+  "correct": true,
+  "results": [
+    {
+      "workload": "contention-10",
+      "mode": "rebound",
+      "rooms": 1,
+      "playersPerRoom": 10,
+      "questionsPerRoom": 10,
+      "instances": 1,
+      "seconds": 11.3,
+      "questions": 10,
+      "correct": true,
+      "failedChecks": [],
+      "unexpectedErrors": 0,
+      "errorCodes": {},
+      "committedJudgementsPerSecond": 1.8,
+      "commandsPerSecond": 22.1,
+      "buzzAckMs": {
+        "n": 200,
+        "p50": 46.8,
+        "p95": 83.2,
+        "p99": 123.1,
+        "max": 154.8
+      },
+      "winningBuzzAckMs": {
+        "n": 20,
+        "p50": 14.4,
+        "p95": 36.2,
+        "p99": 37.3,
+        "max": 37.3
+      },
+      "losingBuzzAckMs": {
+        "n": 180,
+        "p50": 49.5,
+        "p95": 86.6,
+        "p99": 140.4,
+        "max": 154.8
+      },
+      "hostAckMs": {
+        "event.start": {
+          "n": 1,
+          "p50": 12.4,
+          "p95": 12.4,
+          "p99": 12.4,
+          "max": 12.4
+        },
+        "round.arm": {
+          "n": 10,
+          "p50": 15.1,
+          "p95": 23.2,
+          "p99": 23.2,
+          "max": 23.2
+        },
+        "judge": {
+          "n": 20,
+          "p50": 12.2,
+          "p95": 16.2,
+          "p99": 22.3,
+          "max": 22.3
+        },
+        "round.reopen": {
+          "n": 10,
+          "p50": 15.3,
+          "p95": 17.2,
+          "p99": 17.2,
+          "max": 17.2
+        },
+        "round.next": {
+          "n": 10,
+          "p50": 10.6,
+          "p95": 26.6,
+          "p99": 26.6,
+          "max": 26.6
+        }
+      },
+      "propagationMs": {
+        "n": 100,
+        "p50": 14.4,
+        "p95": 36,
+        "p99": 36.6,
+        "max": 37.9
+      }
+    },
+    {
+      "workload": "contention-50",
+      "mode": "rebound",
+      "rooms": 1,
+      "playersPerRoom": 50,
+      "questionsPerRoom": 10,
+      "instances": 1,
+      "seconds": 12.8,
+      "questions": 10,
+      "correct": true,
+      "failedChecks": [],
+      "unexpectedErrors": 0,
+      "errorCodes": {},
+      "committedJudgementsPerSecond": 1.6,
+      "commandsPerSecond": 81.8,
+      "buzzAckMs": {
+        "n": 1000,
+        "p50": 163.9,
+        "p95": 286.3,
+        "p99": 313.7,
+        "max": 341.2
+      },
+      "winningBuzzAckMs": {
+        "n": 20,
+        "p50": 21,
+        "p95": 29.9,
+        "p99": 32.4,
+        "max": 32.4
+      },
+      "losingBuzzAckMs": {
+        "n": 980,
+        "p50": 166.6,
+        "p95": 286.6,
+        "p99": 314.5,
+        "max": 341.2
+      },
+      "hostAckMs": {
+        "event.start": {
+          "n": 1,
+          "p50": 13.1,
+          "p95": 13.1,
+          "p99": 13.1,
+          "max": 13.1
+        },
+        "round.arm": {
+          "n": 10,
+          "p50": 24.6,
+          "p95": 35.6,
+          "p99": 35.6,
+          "max": 35.6
+        },
+        "judge": {
+          "n": 20,
+          "p50": 12.4,
+          "p95": 22.3,
+          "p99": 53.2,
+          "max": 53.2
+        },
+        "round.reopen": {
+          "n": 10,
+          "p50": 21.5,
+          "p95": 29.3,
+          "p99": 29.3,
+          "max": 29.3
+        },
+        "round.next": {
+          "n": 10,
+          "p50": 9.8,
+          "p95": 20.8,
+          "p99": 20.8,
+          "max": 20.8
+        }
+      },
+      "propagationMs": {
+        "n": 500,
+        "p50": 18.6,
+        "p95": 23.9,
+        "p99": 25.2,
+        "max": 25.8
+      }
+    },
+    {
+      "workload": "contention-100",
+      "mode": "rebound",
+      "rooms": 1,
+      "playersPerRoom": 100,
+      "questionsPerRoom": 10,
+      "instances": 1,
+      "seconds": 15.8,
+      "questions": 10,
+      "correct": true,
+      "failedChecks": [],
+      "unexpectedErrors": 0,
+      "errorCodes": {},
+      "committedJudgementsPerSecond": 1.3,
+      "commandsPerSecond": 130.1,
+      "buzzAckMs": {
+        "n": 2000,
+        "p50": 343.3,
+        "p95": 616.6,
+        "p99": 744.4,
+        "max": 826.5
+      },
+      "winningBuzzAckMs": {
+        "n": 20,
+        "p50": 19,
+        "p95": 35.1,
+        "p99": 122.3,
+        "max": 122.3
+      },
+      "losingBuzzAckMs": {
+        "n": 1980,
+        "p50": 345,
+        "p95": 617.4,
+        "p99": 747.2,
+        "max": 826.5
+      },
+      "hostAckMs": {
+        "event.start": {
+          "n": 1,
+          "p50": 25.1,
+          "p95": 25.1,
+          "p99": 25.1,
+          "max": 25.1
+        },
+        "round.arm": {
+          "n": 10,
+          "p50": 42.9,
+          "p95": 72.6,
+          "p99": 72.6,
+          "max": 72.6
+        },
+        "judge": {
+          "n": 20,
+          "p50": 12.3,
+          "p95": 21,
+          "p99": 35.7,
+          "max": 35.7
+        },
+        "round.reopen": {
+          "n": 10,
+          "p50": 40.2,
+          "p95": 47.4,
+          "p99": 47.4,
+          "max": 47.4
+        },
+        "round.next": {
+          "n": 10,
+          "p50": 11.3,
+          "p95": 79.5,
+          "p99": 79.5,
+          "max": 79.5
+        }
+      },
+      "propagationMs": {
+        "n": 1000,
+        "p50": 48.9,
+        "p95": 96.9,
+        "p99": 105.3,
+        "max": 107.7
+      }
+    }
+  ],
+  "database": {
+    "outboxMax": 1,
+    "connectionsMax": 11,
+    "samples": 89
+  }
+}

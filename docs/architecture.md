@@ -198,7 +198,7 @@ flowchart LR
 | Who is connected | No | Yes, with leases | Its own sockets |
 | Rate-limit counts | No | Yes, two minutes | Only while Redis is unreachable |
 
-Why each choice was made: [ADR 21](adr/0021-postgresql-decides-redis-tells.md) to [ADR 30](adr/0030-connection-budget.md).
+Why each choice was made: [ADR 21](adr/0021-postgresql-decides-redis-tells.md) to [ADR 30](adr/0030-connection-budget.md), and for Phase 5 [ADR 31](adr/0031-bounded-live-snapshots.md) to [ADR 35](adr/0035-no-cache.md).
 
 ### How a change reaches every screen
 
@@ -230,6 +230,25 @@ Three paths carry a change, and any one of them is enough:
 3. **Reconciliation:** every replica compares its rooms' versions with the database in one query, every 5 seconds, or every second while it cannot hear Redis ([ADR 25](adr/0025-reconcile-from-snapshots.md)).
 
 A screen is never sent the same version twice, so notices that arrive twice or late cost a version comparison and nothing more.
+
+### What a snapshot reads (Phase 5)
+
+A snapshot is one REPEATABLE READ transaction, so everything in it is from the same moment. It reads the live state in full and the history in part ([ADR 31](adr/0031-bounded-live-snapshots.md)):
+
+| Part | Read | Grows with |
+|---|---|---|
+| Room, stage, attempt, Ranked queue | by id | nothing |
+| People, teams, co-hosts | by room | the roster |
+| Standings | `SUM(delta) GROUP BY stage, contestant` over the ledger | the roster (the database reads the ledger's rows by index) |
+| Frozen stage rosters | by room | the roster and stages |
+| Organisers' desk: 20 newest ledger entries and log lines, counts, undo target, question outcomes | newest first along `(room_id, seq)` | nothing |
+| Players' press counts | one grouped count | the roster |
+
+The desk part is read only when an organiser is connected to that replica, the press counts only when a player is. Older history is paged on request (`GET /rooms/{code}/scores`), and reports, replay and downloads read everything, off the live path.
+
+### Who may see metrics
+
+Actuator runs on a second listener in each replica, port 9090, which no proxy forwards and Compose never publishes ([ADR 32](adr/0032-private-management-port.md)). Prometheus reaches it over a network of its own; see [observability](observability.md).
 
 ### A crash between commit and notice
 

@@ -1,0 +1,108 @@
+===== A. Phase 4 claim: clock_timestamp() in the cutoff
+                                                            QUERY PLAN                                                             
+-----------------------------------------------------------------------------------------------------------------------------------
+ Update on outbox (actual time=6.131..7.025 rows=32.00 loops=1)
+   Buffers: shared hit=790 dirtied=1 written=1
+   ->  Nested Loop (actual time=5.921..6.040 rows=32.00 loops=1)
+         Buffers: shared hit=553
+         ->  HashAggregate (actual time=5.876..5.890 rows=32.00 loops=1)
+               Group Key: "ANY_subquery".id
+               Batches: 1  Memory Usage: 32kB
+               Buffers: shared hit=457
+               ->  Subquery Scan on "ANY_subquery" (actual time=5.821..5.861 rows=32.00 loops=1)
+                     Buffers: shared hit=457
+                     ->  Limit (actual time=5.782..5.815 rows=32.00 loops=1)
+                           Buffers: shared hit=457
+                           ->  LockRows (actual time=5.780..5.810 rows=32.00 loops=1)
+                                 Buffers: shared hit=457
+                                 ->  Index Scan using outbox_pkey on outbox outbox_1 (actual time=5.760..5.772 rows=32.00 loops=1)
+                                       Filter: (available_at <= clock_timestamp())
+                                       Rows Removed by Filter: 30000
+                                       Index Searches: 1
+                                       Buffers: shared hit=425
+         ->  Index Scan using outbox_pkey on outbox (actual time=0.003..0.003 rows=1.00 loops=32)
+               Index Cond: (id = "ANY_subquery".id)
+               Index Searches: 32
+               Buffers: shared hit=96
+ Planning:
+   Buffers: shared hit=65 read=4
+ Planning Time: 7.341 ms
+ Execution Time: 7.423 ms
+(27 rows)
+
+===== B. Phase 5 claim: statement_timestamp() in the cutoff, lease still from clock_timestamp()
+                                                                  QUERY PLAN                                                                  
+----------------------------------------------------------------------------------------------------------------------------------------------
+ Update on outbox (actual time=0.205..0.480 rows=32.00 loops=1)
+   Buffers: shared hit=396
+   ->  Nested Loop (actual time=0.136..0.207 rows=32.00 loops=1)
+         Buffers: shared hit=132
+         ->  HashAggregate (actual time=0.119..0.128 rows=32.00 loops=1)
+               Group Key: "ANY_subquery".id
+               Batches: 1  Memory Usage: 32kB
+               Buffers: shared hit=36
+               ->  Subquery Scan on "ANY_subquery" (actual time=0.071..0.103 rows=32.00 loops=1)
+                     Buffers: shared hit=36
+                     ->  Limit (actual time=0.066..0.089 rows=32.00 loops=1)
+                           Buffers: shared hit=36
+                           ->  LockRows (actual time=0.065..0.085 rows=32.00 loops=1)
+                                 Buffers: shared hit=36
+                                 ->  Sort (actual time=0.052..0.055 rows=32.00 loops=1)
+                                       Sort Key: outbox_1.id
+                                       Sort Method: quicksort  Memory: 26kB
+                                       Buffers: shared hit=4
+                                       ->  Index Scan using outbox_available on outbox outbox_1 (actual time=0.018..0.028 rows=32.00 loops=1)
+                                             Index Cond: (available_at <= statement_timestamp())
+                                             Index Searches: 1
+                                             Buffers: shared hit=4
+         ->  Index Scan using outbox_pkey on outbox (actual time=0.002..0.002 rows=1.00 loops=32)
+               Index Cond: (id = "ANY_subquery".id)
+               Index Searches: 32
+               Buffers: shared hit=96
+ Planning:
+   Buffers: shared hit=12
+ Planning Time: 0.405 ms
+ Execution Time: 0.615 ms
+(30 rows)
+
+===== Timing, 200 claims each, warm (ms per claim)
+psql:/tmp/outbox.sql:38: NOTICE:  clock_timestamp cutoff: 5.390 ms per claim select
+psql:/tmp/outbox.sql:38: NOTICE:  statement_timestamp cutoff: 0.043 ms per claim select
+===== C. Ordinary load: no backlog, 3 ready (the usual case)
+                                                     QUERY PLAN                                                     
+--------------------------------------------------------------------------------------------------------------------
+ Update on outbox (actual time=0.248..0.321 rows=3.00 loops=1)
+   Buffers: shared hit=379
+   ->  Nested Loop (actual time=0.198..0.256 rows=3.00 loops=1)
+         Buffers: shared hit=356
+         ->  HashAggregate (actual time=0.173..0.175 rows=3.00 loops=1)
+               Group Key: "ANY_subquery".id
+               Batches: 1  Memory Usage: 32kB
+               Buffers: shared hit=345
+               ->  Subquery Scan on "ANY_subquery" (actual time=0.166..0.169 rows=3.00 loops=1)
+                     Buffers: shared hit=345
+                     ->  Limit (actual time=0.162..0.164 rows=3.00 loops=1)
+                           Buffers: shared hit=345
+                           ->  LockRows (actual time=0.160..0.162 rows=3.00 loops=1)
+                                 Buffers: shared hit=345
+                                 ->  Sort (actual time=0.149..0.149 rows=3.00 loops=1)
+                                       Sort Key: outbox_1.id
+                                       Sort Method: quicksort  Memory: 25kB
+                                       Buffers: shared hit=342
+                                       ->  Seq Scan on outbox outbox_1 (actual time=0.140..0.142 rows=3.00 loops=1)
+                                             Filter: (available_at <= statement_timestamp())
+                                             Buffers: shared hit=342
+         ->  Bitmap Heap Scan on outbox (actual time=0.019..0.019 rows=1.00 loops=3)
+               Recheck Cond: (id = "ANY_subquery".id)
+               Heap Blocks: exact=3
+               Buffers: shared hit=11
+               ->  Bitmap Index Scan on outbox_pkey (actual time=0.015..0.015 rows=1.67 loops=3)
+                     Index Cond: (id = "ANY_subquery".id)
+                     Index Searches: 3
+                     Buffers: shared hit=6
+ Planning:
+   Buffers: shared hit=266
+ Planning Time: 1.259 ms
+ Execution Time: 0.492 ms
+(33 rows)
+

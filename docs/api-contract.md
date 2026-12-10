@@ -55,10 +55,14 @@ All need the host, a co-host with `history`, or the owning account.
 
 | Path | Returns |
 |---|---|
-| `GET /rooms/{code}/report` | Totals, standings, people, stages, ledger, answers |
+| `GET /rooms/{code}/report` | Totals, standings, people, stages, and the first 5,000 ledger lines and answers. Every total counts every row; `truncated: true` says the two lists stop early |
 | `GET /rooms/{code}/timeline?from=` | 100 lines of history |
-| `GET /rooms/{code}/timeline/{seq}` | Presses and standings at that line |
-| `GET /rooms/{code}/export/{file}` | `standings.csv`, `stages.csv`, `roster.csv`, `answers.csv`, `scores.csv`, `report.json`, `history.json` |
+| `GET /rooms/{code}/timeline/{seq}` | Presses and standings at that line. `partial: true` when team membership at that moment is partly today's (team changes recorded before schema version 5) |
+| `GET /rooms/{code}/export/{file}` | `standings.csv`, `stages.csv`, `roster.csv`, `answers.csv`, `scores.csv`, `report.json`, `history.json`. Always complete, however large the event: written as it is read, from one consistent read, within two minutes |
+
+`GET /rooms/{code}/scores?before={seq}&limit={n}` returns the score ledger newest first: `{ "scores": [...], "next": seq or null, "total": n }`, at most 100 a page. Pass `next` as `before` for the following page; new entries never shift a page. It needs the host, the owning account, or a co-host who may see scores (`adjudicate`, `award`, `correct` or `history`).
+
+Standings in reports, downloads, replay and live screens come from one function. A completed stage lists the contestants frozen when it completed; names are always today's.
 
 ## Administration
 

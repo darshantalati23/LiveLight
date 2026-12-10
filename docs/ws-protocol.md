@@ -75,6 +75,19 @@ There is no participant id in `buzz` or `ready`: the session says who is pressin
 
 `version` rises by one with each committed change. Several quick changes may arrive as one snapshot. The payload is the host, player or public view.
 
+**What a host or co-host view carries (Phase 5).** The live state in full, and history only in part, so a message's size depends on the roster and the stages, not on how many questions have been played:
+
+| Field | Holds |
+|---|---|
+| `scores` | the 20 newest ledger entries, oldest first. Each says `reversed: true` once an undo took it back |
+| `scoreCount` | how many ledger entries there are in all |
+| `undoable` | the entry "Undo last" would take back, however old, or null |
+| `log` | the 20 newest lines of history, oldest first, with the fields the desk shows (`text`, `by`, `question`, `attempt`, `phase`, `practice`, `participantId`, `result`, `stageId`) |
+| `outcomes` | `"answered"` or `"missed"` by question number, for the active stage |
+| `judgedQuestions` | questions with a judged answer, over the whole event |
+
+Standings and stage tables are complete: PostgreSQL adds up the whole ledger for every snapshot. Older ledger entries come from `GET /rooms/{code}/scores` ([REST](api-contract.md#reports)); the whole history from the replay timeline. A co-host who cannot see scores gets none of `scores`, `undoable` or `outcomes`, and their `log` leaves out judging and scoring lines, so it may hold fewer than 20. Empty fields of ledger entries and log lines are left out of the message.
+
 **Heartbeat** every 10 s: `{ "v": 1, "kind": "heartbeat", "serverTime": … }`. The server also sends protocol pings and drops a connection silent for 35 s.
 
 **Error** for a message that cannot be read as a command: `{ "v": 1, "kind": "error", "code": "MALFORMED", "detail": "…" }`.
@@ -94,7 +107,7 @@ There is no participant id in `buzz` or `ready`: the session says who is pressin
 
 A socket stays on the replica that accepted it. After a drop, the client reconnects through nginx to any replica; sessions are checked in PostgreSQL, so it does not matter which. There is no resume message: the first snapshot on every connection is the room's full current state, read from the database, so a client cannot be left behind by a notice it missed ([ADR 25](adr/0025-reconcile-from-snapshots.md)). Versions only rise, because every replica reads the same database.
 
-A replica sends a screen each version at most once. When a session ends, any message still waiting for that socket is discarded and nothing more is queued before the close (4401). A co-host who loses a permission but keeps access is sent a reduced view next; messages already queued still arrive.
+A replica sends a screen each version at most once. When a session ends, any message still waiting for that socket is discarded and nothing more is queued before the close (4401). A co-host who loses a permission but keeps access is sent a reduced view next, and room states already queued for them are discarded first (Phase 5): only a message already being written to the network can still arrive.
 
 ## Client rules
 

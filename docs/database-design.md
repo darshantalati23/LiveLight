@@ -54,7 +54,27 @@ erDiagram
 | `outbox` | "Room R is at version V" notes, written in the change's transaction, sent to Redis by a relay ([ADR 22](adr/0022-transactional-outbox.md)) | Until sent; at most a day if Redis never comes back |
 | `jobs` | When each background job may next run, so one replica at a time runs it ([ADR 28](adr/0028-database-time-and-background-jobs.md)) | One row per job |
 
-`outbox` has no foreign key to `rooms`: a note about a deleted room must still go out. `outbox (available_at, id)` serves the relay's `FOR UPDATE SKIP LOCKED` claim.
+`outbox` has no foreign key to `rooms`: a note about a deleted room must still go out. `outbox (available_at, id)` serves the relay's `FOR UPDATE SKIP LOCKED` claim. The claim compares `available_at` with `statement_timestamp()`, not `clock_timestamp()`: a time fixed for the statement can bound an index scan, a changing one cannot. With 30,000 notes held back after failed sends, that is 0.6 ms instead of 7.4 ms a claim ([results](performance-results.md#outbox-claim)). The lease still starts at `clock_timestamp()`.
+
+[V5](../server/src/main/resources/db/migration/V5__stage_rosters.sql) records who took part in each stage (IND-07):
+
+| Table or column | Holds | Kept |
+|---|---|---|
+| `stage_roster (stage_id, contestant_id)` | The contestants of a completed stage, written once when it completes, under the room lock | With the room |
+| `stages.completed_seq` | The event seq that completed the stage, so a replay of an earlier moment treats it as still open | With the room |
+
+The roster is exactly the set the live table showed when the stage completed: competing contestants, or teams with a competing member, plus anyone with points in the stage, limited to the stage's qualifiers after the first. Later joins and removals do not change it; score corrections change totals only. Stages completed before V5 have no roster and keep being worked out from the people in the room, as before; nothing is backfilled.
+
+Team assignments in `room_events.data` carry `teamId` since V5 (JSON null for "no team"). Older assignment events have no such key, and a replay that needs one says it is partial.
+
+## Reading history (Phase 5)
+
+The ledger and the event history stay append-only and complete. What changed is how much of them a read touches:
+
+- **Standings** are `SELECT stage_id, contestant_id, sum(delta) … GROUP BY` over `score_entries (room_id, seq)`: one row per contestant and stage, whatever the number of entries. Undo entries are ordinary negative deltas. There is no stored total that could drift from the ledger; we measured no need for one (see [performance](performance.md#standings-from-sql)).
+- **Live desks** read the newest 20 ledger entries and 20 log lines backwards along `(room_id, seq)`, the newest undoable entry, and counts.
+- **Paging** uses `seq` as the cursor (`WHERE seq < ? ORDER BY seq DESC LIMIT ?`), so new entries never shift a page.
+- **Reports** group every accepted press by person, contestant, stage and result in one query, and stream the detail lines for downloads from a server-side cursor (fetch size 1,000) in one REPEATABLE READ transaction.
 
 Replicas started together on an empty or older database migrate once: Flyway holds a PostgreSQL advisory lock while it migrates, and a replica answers its health check only afterwards. A rolled-back image does not undo a migration; restore the backup taken before the update.
 
@@ -82,7 +102,9 @@ A contestant owns an individual participant or a team. It shares that entity's U
 
 ## Indexes
 
-Foreign keys used when building a snapshot are indexed by `room_id`. `rooms (timer_ends_at)` is partial, so the timer sweep only touches rooms with a running timer. `rooms (expires_at)` serves the retention job.
+Foreign keys used when building a snapshot are indexed by `room_id`. `rooms (timer_ends_at)` is partial, so the timer sweep only touches rooms with a running timer. `rooms (expires_at)` serves the retention job. `stage_roster (room_id)` serves the snapshot's one read of every roster.
+
+Phase 5 added no other index. Each new query was checked with `EXPLAIN (ANALYZE, BUFFERS)` on a populated database and uses an existing one: grouped totals and recent lines use `score_entries (room_id, seq)` and `room_events (room_id, seq)`; per-room press counts go through `rounds (room_id)` and `buzzes (attempt_id, …)`; the newest undoable entry and the "reversed" flag use `score_entries UNIQUE (reverses_id)`. An extra index costs every buzz and score insert, which are the hot path, so none is added without a plan that needs it.
 
 ## Retention
 

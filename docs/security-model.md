@@ -92,8 +92,21 @@ Each replica's local fallback has a size limit; when it is reached, newcomers sh
 - Limit keys hold a SHA-256 hash of the address or email they count, for two minutes. That keeps them out of plain sight but is not secret: an IPv4 address can be found by hashing every possible one. Redis is reachable only on Docker's private network.
 - Anyone able to publish to Redis could make replicas read the database more, or fake a heartbeat. They could not grant access or change a view: notices only make replicas read PostgreSQL.
 - A replica never takes a privilege from Redis.
-- Ending access writes an outbox note in the same transaction. Each replica checks its sockets in that room when the note arrives, before every broadcast, and every 30 seconds whatever happens. A revoked socket's waiting messages are discarded and nothing new is queued ([ADR 27](adr/0027-revocation-across-replicas.md)).
+- Ending access writes an outbox note in the same transaction. Each replica checks its sockets in that room when the note arrives, before every broadcast, and every 30 seconds whatever happens. A revoked socket's waiting messages are discarded and nothing new is queued ([ADR 27](adr/0027-revocation-across-replicas.md)). If the immediate check on the committing replica fails, it is retried, and the person who ended the access is not told that their committed change failed (P4-004).
+- A co-host whose permissions are reduced keeps their session, so their socket stays open. Room states already waiting in its queue were made for the old permissions; they are discarded before the reduced view is queued. The one message that may already be on the network cannot be recalled.
 - Redis has no password in Compose because it is reachable only on Docker's private network; in hosted staging it is on the internal network with the database.
+
+## Metrics and monitoring (Phase 5)
+
+- Actuator runs on a separate management listener (`LIVELIGHT_MANAGEMENT_PORT`, 9090) that nginx and Caddy never forward to and Compose never publishes. Only `health` and `prometheus` exist; there is no `env`, `configprops`, `heapdump`, `loggers` or `shutdown`. The scrape is allowed only for a request that arrived on that listener, so it stays refused on the application port even if a proxy were misconfigured to forward `/actuator/` (`deploy/check.sh` checks it).
+- Metrics carry no room code, name, participant, account, command or event id: only command types, roles, outcomes, close codes, rejection codes and the replica's name.
+- Inside Docker, the management port is reachable from the containers on the replicas' networks: nginx and Caddy on the default network, Prometheus and Grafana on the monitoring one. None of them forwards it, and none of the database, Redis or the outside world can reach it. Metrics hold no secrets, only counts and timings.
+- Prometheus and Grafana run only with `--profile monitoring`, on a network of their own shared with the replicas, and publish their ports on 127.0.0.1 only. Grafana has no user accounts at all, so there is no default password: it shows the provisioned dashboards read-only. Hosted, reach them through an SSH tunnel.
+- Logs name the replica, and while a command runs its room id and command id. Never a payload, token or typed name.
+
+## Drafts in the browser
+
+The create page keeps an unfinished form in `sessionStorage` (this tab only), without the room passcode: it stays in the form's memory and is gone after a reload. A draft stored by an earlier version is cleaned as soon as it is read, and creating the room removes the draft (IND-08).
 
 ## In the browser
 
