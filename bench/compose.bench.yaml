@@ -1,0 +1,19 @@
+# For benchmarks only, on top of compose.yaml:
+#   docker compose -f compose.yaml -f bench/compose.bench.yaml up --build --wait
+# Counts every statement PostgreSQL runs (pg_stat_statements), and gives each replica fixed
+# resources so runs on one machine can be compared. See docs/benchmarking.md.
+services:
+  db:
+    command: postgres -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=top -c max_connections=100
+    cpus: ${DB_CPUS:-2}
+    mem_limit: 1g
+  redis:
+    cpus: 0.5
+  server:
+    # The same limits per replica whatever their number: three replicas get three times the total.
+    cpus: ${SERVER_CPUS:-2}
+    mem_limit: 1g
+    environment:
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError
+  web:
+    cpus: 1
