@@ -78,7 +78,9 @@ public final class Cluster implements AutoCloseable {
                 "--livelight.behind-proxy=true",
                 "--livelight.registration=open",
                 // Short, so a test sees a dead relay's notes picked up again within seconds.
-                "--livelight.outbox.lease-ms=3000"));
+                "--livelight.outbox.lease-ms=3000",
+                // Each replica's private metrics listener needs a port of its own on this one machine.
+                "--management.server.port=" + freePort()));
         args.addAll(List.of(extra));
         Replica replica = new Replica(name, freePort(), args);
         launch(replica);

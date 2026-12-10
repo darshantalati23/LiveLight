@@ -30,18 +30,37 @@ server:
   error:
     include-message: never
 management:
+  server:
+    # Actuator lives on its own listener, which nginx and Caddy never forward to. Prometheus
+    # reaches it over the private Docker network; nothing publishes it on the host. See docs/observability.md.
+    port: ${LIVELIGHT_MANAGEMENT_PORT:9090}
   endpoints:
     web:
-      # Reached only inside the Docker network: nginx forwards /api/ and /healthz, nothing else.
       exposure:
-        include: health, metrics
+        # Only these two. No env, configprops, heapdump, loggers or anything else that writes or reveals.
+        include: health, prometheus
+  endpoint:
+    health:
+      group:
+        # The same health answer on the application port, where the Compose health check and
+        # nginx's /healthz have always asked for it. Says UP or DOWN, never any detail.
+        public:
+          include: "*"
+          additional-path: "server:/actuator/health"
   health:
     # Redis being down degrades live updates but loses nothing, so the replica stays in service.
     redis:
       enabled: false
+  metrics:
+    tags:
+      # Bounded: one value per replica. Prometheus adds its own `instance` (address) label.
+      replica: ${livelight.instance}
+      application: livelight
 logging:
   pattern:
-    level: "%5p [${livelight.instance}]"
+    # The replica, and for a command the room and command id (set by CommandGateway), so one
+    # slow press can be followed through every replica's log. Never a payload or a credential.
+    level: "%5p [${livelight.instance}]%replace( room=%X{room} cmd=%X{cmd}){' room= cmd=$', ''}"
 livelight:
   # Turn off only for plain-HTTP use on a local network.
   secure-cookies: ${LIVELIGHT_SECURE_COOKIES:true}
