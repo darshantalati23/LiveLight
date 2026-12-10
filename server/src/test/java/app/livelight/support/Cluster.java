@@ -66,6 +66,7 @@ public final class Cluster implements AutoCloseable {
 
     /** Starts a replica without waiting for it. Extra arguments are Spring properties, such as test faults. */
     public Replica start(String name, String... extra) throws IOException {
+        int[] ports = freePorts(2);
         List<String> args = new ArrayList<>(List.of(
                 "--spring.datasource.url=" + databaseUrl,
                 "--spring.datasource.username=" + Infrastructure.DB.user(),
@@ -80,9 +81,9 @@ public final class Cluster implements AutoCloseable {
                 // Short, so a test sees a dead relay's notes picked up again within seconds.
                 "--livelight.outbox.lease-ms=3000",
                 // Each replica's private metrics listener needs a port of its own on this one machine.
-                "--management.server.port=" + freePort()));
+                "--management.server.port=" + ports[1]));
         args.addAll(List.of(extra));
-        Replica replica = new Replica(name, freePort(), args);
+        Replica replica = new Replica(name, ports[0], args);
         launch(replica);
         replicas.put(name, replica);
         return replica;
@@ -166,9 +167,21 @@ public final class Cluster implements AutoCloseable {
         return c;
     }
 
-    private static int freePort() throws IOException {
-        try (ServerSocket s = new ServerSocket(0)) {
-            return s.getLocalPort();
+    /**
+     * Ports nothing listens on, all held open together while chosen so that two of them can never
+     * be the same one, as could happen when each was chosen on its own.
+     */
+    private static int[] freePorts(int count) throws IOException {
+        ServerSocket[] sockets = new ServerSocket[count];
+        try {
+            int[] ports = new int[count];
+            for (int i = 0; i < count; i++) {
+                sockets[i] = new ServerSocket(0);
+                ports[i] = sockets[i].getLocalPort();
+            }
+            return ports;
+        } finally {
+            for (ServerSocket s : sockets) if (s != null) s.close();
         }
     }
 

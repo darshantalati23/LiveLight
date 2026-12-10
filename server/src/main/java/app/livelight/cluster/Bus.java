@@ -178,6 +178,10 @@ public class Bus {
         if (notice.kind().equals("BEAT")) {
             if (notice.from().equals(me)) {
                 ownBeatHeardMs = System.currentTimeMillis();
+                // Our own heartbeat came back through Redis, so Redis works: stop skipping it now rather
+                // than at the end of the wait a failure started. Otherwise presence written in those
+                // seconds, and the catch-up just below, would be dropped (found by ClusterTest in Phase 5).
+                skipRedisUntilMs = 0;
                 long sent = beatSentNanos;
                 if (sent != 0) roundTrip.record(System.nanoTime() - sent, java.util.concurrent.TimeUnit.NANOSECONDS);
                 beatSentNanos = 0;
