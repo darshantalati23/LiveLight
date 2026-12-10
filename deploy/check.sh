@@ -23,6 +23,19 @@ check() {
   fi
 }
 
+# The opposite: the pattern must not be in the answer, or there must be no answer at all.
+missing() {
+  what=$1 pattern=$2
+  shift 2
+  if curl -sS -i --max-time 15 ${CURL_OPTIONS:-} "$@" 2>/dev/null | tr -d '\r' | grep -qiE "$pattern"; then
+    echo "FAILED  $what"
+    failed=1
+  else
+    echo "ok      $what"
+  fi
+}
+host=$(printf '%s' "$site" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')
+
 check 'server and database are up'         '"status":"UP"'                       "$site/healthz"
 check 'page loads'                         '<div id="root">'                     "$site/"
 check 'HTTPS is remembered'                '^strict-transport-security: max-age' "$site/"
@@ -34,5 +47,8 @@ check 'oversized requests are refused'     '^HTTP/[0-9.]+ 413'                  
 check 'live connections get through'       '^HTTP/1.1 101'                       --http1.1 --max-time 3 "$site/api/v1/rooms/00000/live?role=display" -H "Origin: $site" $upgrade
 check 'other sites cannot connect'         '^HTTP/1.1 403'                       --http1.1 --max-time 3 "$site/api/v1/rooms/00000/live?role=display" -H 'Origin: https://elsewhere.example' $upgrade
 check 'server internals are not published' '<div id="root">'                     "$site/actuator/env"
-check 'metrics are not published'          '<div id="root">'                     "$site/actuator/prometheus"
+# Metrics are on the private management port: through the site they must not appear, and that
+# port must not answer from outside at all.
+missing 'metrics are not published'        '^# TYPE'                             "$site/actuator/prometheus"
+missing 'the management port is closed'    '.'                                   --max-time 5 "http://$host:9090/actuator/prometheus"
 exit $failed

@@ -102,7 +102,7 @@ def overview():
     b.stat("Replicas configured", "max(livelight_replicas_expected)")
     b.stat("Live connections", "sum(livelight_websocket_connections)", description="Open WebSockets on every replica.")
     b.stat("Commands per second", f"sum(rate(livelight_command_seconds_count[{RATE}]))", unit="ops")
-    b.stat("Unexpected errors, 15 min", 'sum(increase(livelight_command_seconds_count{outcome="error"}[15m])) or vector(0)',
+    b.stat("Unexpected errors, 15 min", 'sum(increase(livelight_command_errors_total[15m])) or vector(0)',
            steps=[("green", None), ("red", 1)], description="Failures, not refusals: a late or ineligible press is an ordinary rejection.")
     b.stat("Oldest unannounced change", "max(livelight_outbox_oldest_age_seconds)", unit="s",
            steps=[("green", None), ("orange", 5), ("red", 30)],

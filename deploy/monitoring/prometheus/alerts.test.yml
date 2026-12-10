@@ -77,20 +77,24 @@ tests:
           - exp_labels: { severity: critical }
             exp_annotations: { summary: No LiveLight replica answers its scrape. The site is down. }
 
-  # Unexpected errors at a steady 0.2 a second, against refusals that never alert.
+  # One unexpected error, a minute in, among thousands of refusals that never alert. It is
+  # reported at once and for five minutes, then the alert clears by itself.
   - interval: 5s
     input_series:
-      - series: livelight_command_seconds_count{outcome="error", type="judge", role="host", replica="a"}
-        values: 0+1x40
+      - series: livelight_command_errors_total{replica="a"}
+        values: 0x11 1x80
       - series: livelight_command_seconds_count{outcome="rejected", type="buzz", role="participant", replica="a"}
-        values: 0+50x40
+        values: 0+50x91
       - series: livelight_maintenance{replica="a"}
-        values: 0x40
+        values: 0x91
     alert_rule_test:
-      - eval_time: 30s
+      - eval_time: 50s
         alertname: LiveLightCommandErrors
         exp_alerts: []
-      - eval_time: 190s
+      - eval_time: 420s
+        alertname: LiveLightCommandErrors
+        exp_alerts: []
+      - eval_time: 65s
         alertname: LiveLightCommandErrors
         exp_alerts:
           - exp_labels: { severity: critical }

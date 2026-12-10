@@ -81,7 +81,15 @@ class ReportController {
         response.setContentType(file.endsWith(".csv") ? "text/csv; charset=utf-8" : "application/json");
         Writer out = new BufferedWriter(new OutputStreamWriter(response.getOutputStream(), StandardCharsets.UTF_8), 64 * 1024);
         withSlot(() -> {
-            reports.export(room.id(), file, out);
+            try {
+                reports.export(room.id(), file, out);
+            } catch (RuntimeException e) {
+                // Nothing sent yet: the error replaces the download, file name included. Once bytes
+                // have gone, the error cuts the transfer, so the browser reports a failed download
+                // instead of saving a short file. Unflushed output is simply dropped.
+                if (!response.isCommitted()) response.reset();
+                throw e;
+            }
             return null;
         });
     }

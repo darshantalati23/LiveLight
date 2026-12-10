@@ -1,7 +1,9 @@
 # A few alerts that each mean "someone should look now". Thresholds come from the Phase 5
 # measurements in docs/performance-results.md: in normal play the outbox empties in well under
-# a second, commands never fail unexpectedly, and pools never queue. Every alert is silenced
-# while the platform is in maintenance (livelight_maintenance = 1), so planned restarts stay quiet.
+# a second, commands never fail unexpectedly, and pools never queue. While the platform is in
+# maintenance (livelight_maintenance = 1) the alerts that planned restarts would set off stay quiet:
+# replicas, the outbox, Redis, command errors and connection waits. "No replica" and the capacity
+# alerts (connections near the maximum, heap, slow clients) fire whatever the mode.
 groups:
   - name: livelight
     rules:
@@ -36,9 +38,10 @@ groups:
           summary: Changes are not being announced through Redis. Screens catch up only by polling the database.
 
       - alert: LiveLightCommandErrors
-        # Unexpected failures only. A late or ineligible press is an ordinary refusal (outcome="rejected").
-        expr: sum(rate(livelight_command_seconds_count{outcome="error"}[2m])) > 0.05 unless on() max(livelight_maintenance) == 1
-        for: 1m
+        # Unexpected failures only: one is already worth a look. A late or ineligible press is an
+        # ordinary refusal and never counted here. The counter exists from start-up with 0, so
+        # increase() sees the very first failure (a series born at 1 would show no increase).
+        expr: sum(increase(livelight_command_errors_total[5m])) > 0 unless on() max(livelight_maintenance) == 1
         labels: { severity: critical }
         annotations:
           summary: Commands are failing with unexpected errors.

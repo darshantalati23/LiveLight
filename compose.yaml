@@ -56,7 +56,8 @@ services:
       LIVELIGHT_BEHIND_PROXY: "true"
       # Health and Prometheus metrics, on a listener nginx never forwards to. Not published on the host.
       LIVELIGHT_MANAGEMENT_PORT: "9090"
-    # The monitoring network lets Prometheus reach the metrics port, and nothing else of the application.
+    # The monitoring network joins only Prometheus and Grafana to the replicas, not to the database
+    # or Redis. It is how Prometheus reaches the metrics port, which no proxy forwards.
     networks: [default, monitoring]
     depends_on:
       db:
@@ -120,6 +121,7 @@ services:
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       # Grafana otherwise downloads its bundled extra apps from grafana.com at every first start.
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/livelight-overview.json
     volumes:
       - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro

@@ -236,31 +236,45 @@ class ReportService {
     private void writeReport(Writer out, Report summary, UUID roomId, Names names) {
         Report complete = new Report(summary.event(), summary.totals(), summary.stages(), summary.standings(), summary.people(), summary.tallies(),
                 List.of(), List.of(), summary.complete(), false);
-        try (JsonGenerator g = json.writerWithDefaultPrettyPrinter().createGenerator(out)) {
-            g.writeStartObject();
-            ((ObjectNode) json.valueToTree(complete)).properties().forEach(p -> {
-                if (p.getKey().equals("ledger") || p.getKey().equals("answers")) return;
-                g.writeName(p.getKey());
-                g.writeTree(p.getValue());
-            });
-            g.writeName("ledger");
-            g.writeStartArray();
-            forEachLedgerLine(roomId, names, 0, g::writePOJO);
-            g.writeEndArray();
-            g.writeName("answers");
-            g.writeStartArray();
-            forEachAnswer(roomId, names, 0, g::writePOJO);
-            g.writeEndArray();
-            g.writeEndObject();
-        }
+        JsonGenerator g = generator(json, out);
+        g.writeStartObject();
+        ((ObjectNode) json.valueToTree(complete)).properties().forEach(p -> {
+            if (p.getKey().equals("ledger") || p.getKey().equals("answers")) return;
+            g.writeName(p.getKey());
+            g.writeTree(p.getValue());
+        });
+        g.writeName("ledger");
+        g.writeStartArray();
+        forEachLedgerLine(roomId, names, 0, g::writePOJO);
+        g.writeEndArray();
+        g.writeName("answers");
+        g.writeStartArray();
+        forEachAnswer(roomId, names, 0, g::writePOJO);
+        g.writeEndArray();
+        g.writeEndObject();
+        g.flush();
     }
 
     private void writeArray(Writer out, Consumer<Consumer<Object>> lines) {
-        try (JsonGenerator g = json.writerWithDefaultPrettyPrinter().createGenerator(out)) {
-            g.writeStartArray();
-            lines.accept(g::writePOJO);
-            g.writeEndArray();
-        }
+        jsonArray(json, out, lines);
+    }
+
+    /**
+     * A JSON array written line by line. The generator is flushed, never closed: closing would
+     * end every open array and object, so a failure halfway (a lost connection, the time limit)
+     * would still produce valid JSON that silently lacks the rest. Without it, a failed download
+     * stays visibly unfinished. The writer belongs to the caller.
+     */
+    static void jsonArray(JsonMapper json, Writer out, Consumer<Consumer<Object>> lines) {
+        JsonGenerator g = generator(json, out);
+        g.writeStartArray();
+        lines.accept(g::writePOJO);
+        g.writeEndArray();
+        g.flush();
+    }
+
+    private static JsonGenerator generator(JsonMapper json, Writer out) {
+        return json.writerWithDefaultPrettyPrinter().createGenerator(out);
     }
 
     /**

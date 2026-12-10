@@ -1,6 +1,7 @@
 package app.livelight.live;
 
 import java.time.Clock;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 
@@ -113,11 +114,14 @@ class LiveSocket extends TextWebSocketHandler {
         if (socket.getAttributes().get(CONNECTION) instanceof ClientConnection connection) connection.heard();
     }
 
+    private static final Set<Integer> CLOSE_CODES = Set.of(1000, 1001, 1002, 1003, 1006, 1007, 1008, 1009, 1011, 1012,
+            4401, 4403, 4404, 4408, 4429);
+
     @Override
     public void afterConnectionClosed(WebSocketSession socket, CloseStatus status) {
-        // By close code only: a bounded set (1000, 1001, 1006, 4401, 4404, 4408, 4429...), never who or which room.
-        int code = status.getCode();
-        meters.counter("livelight.websocket.closed", "code", code >= 1000 && code < 5000 ? String.valueOf(code) : "other").increment();
+        // By close code only, never who or which room. A client chooses its own code (3000 to 4999),
+        // so only the codes LiveLight and the WebSocket standard use become labels; anything else is "other".
+        meters.counter("livelight.websocket.closed", "code", CLOSE_CODES.contains(status.getCode()) ? String.valueOf(status.getCode()) : "other").increment();
         if (socket.getAttributes().get(CONNECTION) instanceof ClientConnection connection) {
             connection.stopped();
             publisher.disconnect(connection);

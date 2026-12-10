@@ -58,14 +58,23 @@ const DRAFT_KEY = isDemo ? 'livelight:draft' : 'livelight:live-draft'
  * What an unfinished form keeps across a reload, in this tab only. Never the room passcode
  * (IND-08): it lives in the form's memory until the room is created, and is gone after a reload.
  */
+/** Removes the stored draft. Where storage is switched off even this throws, and nothing was kept anyway. */
+function forgetDraft() {
+  try {
+    sessionStorage.removeItem(DRAFT_KEY)
+  } catch { /* storage unavailable */ }
+}
+
 function storable(draft: Draft): Draft {
   return { ...draft, config: { ...draft.config, passcode: '' } }
 }
 
 /** A draft saved by an earlier version: team names as one comma-separated string, maybe a passcode. */
-function restore(saved: Partial<Omit<Draft, 'teams'>> & { teams?: string | string[] }): Draft {
-  const teams = typeof saved.teams === 'string' ? saved.teams.split(',').map((t) => t.trim()).filter(Boolean) : saved.teams
-  return storable({ ...BLANK, ...saved, config: { ...BLANK.config, ...saved.config }, teams: teams?.length ? teams : BLANK.teams })
+function restore(saved: Partial<Omit<Draft, 'teams'>> & { teams?: unknown }): Draft {
+  // A draft from before Phase 5 held one comma-separated string. Anything else that is not text is dropped.
+  const teams = typeof saved.teams === 'string' ? saved.teams.split(',').map((t) => t.trim()).filter(Boolean)
+    : Array.isArray(saved.teams) ? saved.teams.filter((t): t is string => typeof t === 'string') : []
+  return storable({ ...BLANK, ...saved, config: { ...BLANK.config, ...saved.config }, teams: teams.length ? teams : BLANK.teams })
 }
 
 /** Fills the form from a saved event or template. */
@@ -102,16 +111,23 @@ function initialDraft(from: string | null): Draft {
       teams: room.teams.length ? room.teams.map((t) => t.name) : BLANK.teams,
     }
   }
+  let draft: Draft
   try {
     const saved = sessionStorage.getItem(DRAFT_KEY)
     if (!saved) return BLANK
-    const draft = restore(JSON.parse(saved))
-    // Rewrites a draft from before Phase 5 at once, so a stored passcode does not outlive this page load.
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
-    return draft
+    draft = restore(JSON.parse(saved))
   } catch {
+    // Unreadable: nothing in it can be used, so nothing in it is kept.
+    forgetDraft()
     return BLANK
   }
+  try {
+    // Rewrites a draft from before Phase 5 at once, so a stored passcode does not outlive this page load.
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
+  } catch {
+    forgetDraft()
+  }
+  return draft
 }
 
 const NumberInput = ({ value, onChange, min, max, step = 1, ...rest }: { value: number; onChange: (n: number) => void; min?: number; max?: number; step?: number; id?: string }) => (
@@ -224,7 +240,7 @@ function CreateForm({ initial, template }: { initial: () => Draft; template?: Te
     const result = await service.createEvent(input())
     setSending(false)
     if (!result.ok) return setFailure(result)
-    sessionStorage.removeItem(DRAFT_KEY)
+    forgetDraft()
     navigate(`/host/${result.code}`)
   }
 

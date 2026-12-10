@@ -46,6 +46,7 @@ import app.livelight.shared.AuditLog;
 import app.livelight.shared.Metrics;
 import app.livelight.shared.Rejection;
 import app.livelight.shared.RejectionCode;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 
@@ -106,6 +107,8 @@ public class CommandGateway {
     private final Timer lockWait;
     private final Timer transactionTime;
     private final Timer timerLateness;
+    /** Registered at start with 0, so an alert's increase() sees even the first unexpected failure. */
+    private final Counter errors;
 
     CommandGateway(JdbcClient jdbc, TransactionTemplate transaction, Clock clock, RoomStore rooms, RoomEvents events,
                    SessionService sessions, ParticipantService participants, RoundService rounds, ScoreService scores,
@@ -115,6 +118,7 @@ public class CommandGateway {
                 .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
         this.lockWait = Timer.builder("livelight.room.lock.wait").description("Waiting for the room's row lock in PostgreSQL")
                 .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
+        this.errors = Counter.builder("livelight.command.errors").description("Commands that failed unexpectedly (outcome error)").register(meters);
         this.transactionTime = Timer.builder("livelight.command.transaction")
                 .description("Connection, room lock, rules and commit for one command")
                 .serviceLevelObjectives(Metrics.LATENCY_BUCKETS).register(meters);
@@ -169,6 +173,7 @@ public class CommandGateway {
             queue.unlock();
             long done = System.nanoTime();
             transactionTime.record(done - admitted, TimeUnit.NANOSECONDS);
+            if (outcome.equals("error")) errors.increment();
             // Server processing only: the network both ways and the client's own work are not in it.
             Timer.builder("livelight.command").description("From a command reaching the server to its result, admission and commit included")
                     .tags("type", command.type(), "role", session.role().name().toLowerCase(), "outcome", outcome)

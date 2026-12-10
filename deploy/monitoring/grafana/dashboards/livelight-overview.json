@@ -276,7 +276,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(livelight_command_seconds_count{outcome=\"error\"}[15m])) or vector(0)",
+          "expr": "sum(increase(livelight_command_errors_total[15m])) or vector(0)",
           "legendFormat": "",
           "refId": "A",
           "instant": true,

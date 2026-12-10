@@ -43,7 +43,8 @@ public class Organisers {
         }
         Session cohost = sessions.require(request, room, Role.COHOST);
         if (permissions.stream().noneMatch(cohost::may))
-            throw new Rejection(RejectionCode.FORBIDDEN, "You can’t " + permissions.iterator().next().meaning + " in this event");
+            // The first in declaration order, so the message is the same on every replica.
+            throw new Rejection(RejectionCode.FORBIDDEN, "You can’t " + permissions.stream().sorted().findFirst().orElseThrow().meaning + " in this event");
         return cohost.auditId();
     }
 }
