@@ -29,7 +29,7 @@ flowchart LR
 
 **Before.** `SnapshotLoader` read the room's whole ledger and whole event history for every change, and the host's desk carried both. With one player and nothing else changing, the host's message grew by about 2 KB per question for the rest of the event (the audit measured 82,430 bytes after 40 questions). It was not one large message: it was every message the host received, read again from the database every time.
 
-**After.** A snapshot holds the live state in full and the history in part:
+**After.** A snapshot holds the live state in full and the history in part, and reads its counts in one statement (`HistorySummary`):
 
 - **Totals** come from one grouped query over the ledger, one row per contestant and stage. Standings, stage tables, reports and replay all rank those totals with the same function (`Standings.rankTotals`).
 - **The desk** carries the 20 newest ledger entries and log lines, how many entries there are, the entry "Undo last" would take back (however old), and how each question of the active stage ended. Those replace everything the console used to work out from the full history.
@@ -65,7 +65,7 @@ This substitution was **not** applied anywhere else. Deadlines in arbitration ar
 
 ## Connection budget
 
-Each replica's pool has 10 connections (`LIVELIGHT_DB_POOL`); three replicas and the tools use about 31 of PostgreSQL's 100 (ADR 30). Phase 5 did not change the pool. In the measurements the room lock wait stayed under 2 ms at p95 in a single contested room; with six rooms at once it reached 7–10 ms at p95, and the extra time went to snapshot reads competing for the database ([results](performance-results.md#several-rooms-at-once-a-regression)). Raising the pool would let more commands wait on the same room lock, not make any faster. The per-room queue (`CommandGateway`) still keeps one crowded room from taking every connection.
+Each replica's pool has 10 connections (`LIVELIGHT_DB_POOL`); three replicas and the tools use about 31 of PostgreSQL's 100 (ADR 30). Phase 5 did not change the pool. In the measurements the room lock wait stayed under 2 ms at p95 in a single contested room; with six rooms at once it reached 7–10 ms at p95, while the 2-CPU server itself was saturated ([results](performance-results.md#several-rooms-at-once-a-regression-narrowed)). Raising the pool would let more commands wait on the same room lock, not make any faster. The per-room queue (`CommandGateway`) still keeps one crowded room from taking every connection.
 
 ## One room serialises; many rooms scale
 
@@ -100,5 +100,6 @@ Each change, with what it was meant to do and what happened. Figures in [perform
 | Report aggregation | Counting in Java capped correctness, not only speed | Grouped SQL, streamed detail | Correct beyond 50,000; report and download times in results |
 | `undo` lookup | Reading the ledger to undo one entry is O(entries) | Two indexed lookups | Constant; not separately measurable at event sizes |
 | Caching | Candidates above | None added | Negative result, above |
-| Fewer statements per snapshot | Not done. Fold the desk's small reads together and keep running counts instead of counting the ledger and presses on each change | — | The known next step for the regression with several rooms and the slow growth in long events |
+| Fewer statements per snapshot | The extra round trips caused the regression with several short rooms | One statement for the counts, undo target from lines already read, log and latest event together, rosters only when needed | 21 → 15.9 statements; 15-minute propagation 26 → 54 ms instead of 40 → 103; six rooms on one replica 43 ms p50 against Phase 4's 27 (was 54–77) |
+| Running counters | Would remove the last whole-room counts | Not done: extra writes on every buzz, and the profile shows no hotspot left | Next step only if a measurement asks for it |
 | Virtual threads | Already on; no profile showed thread contention | No change | — |

@@ -1,0 +1,93 @@
+{
+  "base": "http://localhost:8000",
+  "startedAt": "2026-12-10T08:18:17.883Z",
+  "workers": 4,
+  "node": "v22.16.0",
+  "correct": true,
+  "results": [
+    {
+      "workload": "payload",
+      "correct": true,
+      "failedChecks": [],
+      "points": [
+        {
+          "questions": 0,
+          "hostSocketBytes": 2709,
+          "publicSocketBytes": 1183,
+          "hostRestBytes": 2457,
+          "restSnapshotMs": {
+            "n": 10,
+            "p50": 18.8,
+            "p95": 27.6,
+            "p99": 27.6,
+            "max": 27.6
+          },
+          "database": {
+            "statements": 159,
+            "rows": 103,
+            "executionMs": 5.69
+          }
+        },
+        {
+          "questions": 10,
+          "hostSocketBytes": 12121,
+          "publicSocketBytes": 1189,
+          "hostRestBytes": 11868,
+          "restSnapshotMs": {
+            "n": 10,
+            "p50": 17.5,
+            "p95": 22.4,
+            "p99": 22.4,
+            "max": 22.4
+          },
+          "database": {
+            "statements": 159,
+            "rows": 383,
+            "executionMs": 8.87
+          }
+        },
+        {
+          "questions": 40,
+          "hostSocketBytes": 17311,
+          "publicSocketBytes": 1190,
+          "hostRestBytes": 17057,
+          "restSnapshotMs": {
+            "n": 10,
+            "p50": 18.9,
+            "p95": 28.8,
+            "p99": 28.8,
+            "max": 28.8
+          },
+          "database": {
+            "statements": 159,
+            "rows": 483,
+            "executionMs": 11.91
+          }
+        },
+        {
+          "questions": 200,
+          "hostSocketBytes": 20033,
+          "publicSocketBytes": 1193,
+          "hostRestBytes": 19779,
+          "restSnapshotMs": {
+            "n": 10,
+            "p50": 16.7,
+            "p95": 26.7,
+            "p99": 26.7,
+            "max": 26.7
+          },
+          "database": {
+            "statements": 159,
+            "rows": 482,
+            "executionMs": 13.66
+          }
+        }
+      ]
+    }
+  ],
+  "database": {
+    "outboxMax": 1,
+    "connectionsMax": 11,
+    "samples": 336
+  }
+}

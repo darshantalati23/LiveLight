@@ -9,7 +9,7 @@ What we measured, on one machine, and what it shows, good and bad. Method: [benc
 | Machine | Intel Core i5-12450HX (12 logical CPUs), 19.7 GB RAM, Windows 11, Docker Desktop 29.10.1 (WSL 2, 12 CPUs and 9.6 GB for Docker) |
 | Client | `bench/measure.mjs`, Node 22.16, 4 worker threads, on the same machine |
 | Limits | each server replica 2 CPUs and 1 GB, PostgreSQL 2 CPUs and 1 GB, Redis 0.5 CPU (`bench/compose.bench.yaml`) |
-| Versions | Phase 3 `9b096fa`, Phase 4 `5c5d5c3`, Phase 5 at `0b0874d` (later commits change no measured path: review fixes to downloads, metric labels and alerts, and documentation) |
+| Versions | Phase 3 `9b096fa`, Phase 4 `5c5d5c3`, Phase 5 at `0b0874d` for the main campaign; the follow-up at `2fadae7` (fewer statements per snapshot) is measured separately below |
 | Order | P4, P5, P3, P5, P4 at one replica; then P4 and P5 at three; then 15 minutes of each sustained. Each stack fresh, with a discarded warm-up |
 | Correctness | every run passed every check: one winner per Classic question, consecutive Ranked positions, Rebound exclusions, final scores equal to accepted judgements, no unexpected error |
 
@@ -31,7 +31,7 @@ Bytes are identical in both repetitions. The Phase 4 figure at 40 questions repr
 
 Honest limits:
 - Phase 5 still grows, slowly: about 17 bytes per question after the first 40, because the active stage's question outcomes are one entry per question. In the 15-minute run below, where a room played over 1,000 questions, the host's message reached 47 KB.
-- A snapshot now runs 21 statements instead of 14 (separate small reads replaced two large ones). With a short history, that costs slightly more database time per snapshot (0.8 ms against 0.6–0.7 ms). It pays off from about 40 questions.
+- A snapshot ran 21 statements instead of 14 (separate small reads replaced two large ones), costing slightly more database time with a short history. The follow-up below brought it to 15.9, with less database time than Phase 4 at every size above 10 questions.
 - REST snapshot times did not change measurably (16–19 ms p50 at every size, against 13–25 ms): at these sizes the time is dominated by the HTTP path and serialisation, not by the database.
 
 ## Long events: 15 minutes of continuous play
@@ -62,7 +62,9 @@ One room, everyone presses every question, one replica. Buzz acknowledgement p50
 
 The same in Ranked and Rebound (tables.md). Phase 5 is within run-to-run noise of Phase 4. That is expected: in one room every press waits for the room's row lock, so the last of 100 presses waits for the 99 before it. Server side (Phase 5, Classic, 100 players): the room lock wait itself is under 2 ms at p95 and a command's transaction 18 ms; the rest of a losing press's time is queueing behind other presses for that room. The winner is acknowledged in 22–64 ms p95 at every size. Making this faster would mean deciding presses outside the room lock, which is the guarantee itself ([fairness](fairness-model.md)). Phase 3 is slightly faster at small sizes: it has no outbox write or Redis in the transaction path.
 
-## Several rooms at once: a regression
+## Several rooms at once: a regression, narrowed
+
+*The first measurement below found it; the follow-up after it is the current state.*
 
 Six rooms of ten playing at the same time, one replica:
 
@@ -74,7 +76,22 @@ Six rooms of ten playing at the same time, one replica:
 | Phase 4, 3 replicas | 239 / 564 | 57 / 145 | 6.4 |
 | Phase 5, 3 replicas | 341 / 729 | 103 / 215 | 5.3 |
 
-Phase 5 is slower here. These events are short (15 questions), so the smaller messages do not help yet, while every snapshot runs 21 statements instead of 14, and six rooms broadcasting at once compete for the same connections and database CPU. Server side, a snapshot read takes 25–35 ms p50 in this workload against 8–12 ms with one room. Throughput is unchanged. The fix is known and not done in this branch: fold the desk's small reads (counts, undo target, judged questions) into fewer statements, and stop counting the whole ledger and every press on each change (keep running counts instead). That would also remove the slow growth in long events.
+Phase 5 was slower here. These events are short (15 questions), so the smaller messages do not help yet, while every snapshot ran 21 statements instead of 14. Throughput was unchanged.
+
+**Follow-up: one statement for a snapshot's counts** (`HistorySummary`, commit "perf(live): read a snapshot's counts in one statement"). The ledger size, judged questions, question outcomes and press counts come from one statement, the undo target from the lines already read, the log and the latest event together, and rosters only once a stage has completed. Measured again on the same machine ([phase5-follow-up](../bench/results/phase5-followup)):
+
+| | Before | After | Phase 4 |
+|---|---|---|---|
+| Statements per host snapshot | 21 | 15.9 | 14 |
+| Rows read per snapshot at 200 questions | 251 | 48 | 1,008 |
+| Database time per snapshot at 200 questions | 2.3–2.5 ms | 1.4 ms | 3.4–3.7 ms |
+| Six rooms, one replica, propagation p50 (median of 10 runs, alternating blocks) | 54–77 ms (4 single runs) | **43 ms** | 27 ms |
+| Six rooms, one replica, buzz ack p50 (median of 10) | 153–191 ms | 142 ms | 118 ms |
+| Six rooms, three replicas, propagation p50 | 103 ms | 73 ms | 57–64 ms |
+| 15 minutes, propagation p50, minute 1 → 15 | 40 → 103 ms | **26 → 54 ms** | 36 → 239 ms |
+| 15 minutes, judgements per second | 4.8 | 4.8 | 4.1 (2.3 at the end) |
+
+The gap with several short rooms on one replica is smaller but still there: about 16 ms at the median, within run-to-run spread of 21–80 ms in both versions. In this workload the 2-CPU server is saturated in both versions, and a CPU profile (Java Flight Recorder) of Phase 5 showed no single hotspot left: the remaining cost is spread over the extra work each change does (metrics, a few more reads). We stopped here. Running counters kept in the command's own transaction would remove the last whole-room counts, at the price of extra writes on every buzz, the hot path; nothing measured asks for that yet.
 
 Three replicas on one machine are slower than one in both versions: they share the same CPUs and the same database, and add Redis and cross-replica notices. On one machine they buy surviving a crashed process, not speed ([performance.md](performance.md#one-room-serialises-many-rooms-scale)).
 

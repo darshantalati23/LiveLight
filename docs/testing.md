@@ -60,6 +60,8 @@ The browser tests start the real server jar (`./mvnw package -DskipTests` first)
 | A failed socket check after a committed revocation is retried and not reported to the committer (P4-004) | `AccessChangeTest` |
 | Queued private states are dropped when a co-host's permissions change; acknowledgements stay | `ClientConnectionTest` |
 | Expired outbox leases are sent behind 5,000 held-back notes, which stay untouched | `OutboxClaimTest` |
+| A snapshot's counts, read in one statement, equal the separate queries they replaced, including an undo target beyond the desk's 20 lines | `SnapshotLoaderTest` |
+| A replica that hears its own heartbeat again stops skipping Redis at once | `BusTest` |
 | Alert rules fire, and stay quiet in maintenance | `deploy/monitoring/prometheus/alerts.test.yml` |
 | Organiser and console pages from 360 to 1440 px, without console errors | `e2e/events.spec.ts` |
 
@@ -169,7 +171,7 @@ On the final commit of the branch, on one Windows machine with Docker Desktop:
 
 | Suite | Result |
 |---|---|
-| `./mvnw verify` | 157 tests, all pass (144 in Phase 4), 6 minutes |
+| `./mvnw verify` | 158 tests, all pass (144 in Phase 4), about 5 minutes |
 | `npm run typecheck`, `npm test`, both builds | pass; 44 tests |
 | Browser suite, Chromium | 18 of 18 pass, including `drafts.spec.ts` and the reordered "C, G and H" |
 | Browser suite, Firefox and WebKit | run by CI only; the browsers are not installed on the development machine |
