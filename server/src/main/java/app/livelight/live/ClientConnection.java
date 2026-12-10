@@ -25,6 +25,8 @@ class ClientConnection {
     /** The client waits and tries again. */
     static final CloseStatus TOO_MANY = new CloseStatus(4429, "Too many connections");
     private static final int OUTBOX_SIZE = 64;
+    /** Present in every serialised room state (RoomPublisher.Event) and in no acknowledgement or heartbeat. */
+    static final String SNAPSHOT_MARK = "\"type\":\"room.snapshot\"";
     private static final int COMMANDS_PER_WINDOW = 40;
     private static final long WINDOW_MS = 10_000;
 
@@ -33,6 +35,8 @@ class ClientConnection {
     final String id = UUID.randomUUID().toString().substring(0, 13);
     /** What this socket was last sent, so a notice that arrives twice is not sent twice. Written only by the room's sender. */
     volatile String shown;
+    /** For a co-host, the permissions the queued states were made for. Written only by the room's sender. */
+    volatile String permissions;
     private final WebSocketSession socket;
     private final BlockingQueue<WebSocketMessage<?>> outbox = new ArrayBlockingQueue<>(OUTBOX_SIZE);
     private final Thread writer;
@@ -58,6 +62,15 @@ class ClientConnection {
     /** Messages waiting to be written: a measure of how far behind this client is. */
     int queued() {
         return outbox.size();
+    }
+
+    /**
+     * Throws away room states still waiting to be written. Acknowledgements and heartbeats
+     * stay: a client waits for its acks. Safe because each state is complete, so the next
+     * one queued replaces everything dropped.
+     */
+    void dropQueuedSnapshots() {
+        outbox.removeIf(m -> m instanceof TextMessage t && t.getPayload().contains(SNAPSHOT_MARK));
     }
 
     /** Never blocks. A client that cannot keep up is dropped; it recovers by reconnecting. */

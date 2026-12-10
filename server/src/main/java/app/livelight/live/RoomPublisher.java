@@ -416,6 +416,14 @@ public class RoomPublisher {
                         c.revoke(UNAUTHORIZED);
                         continue;
                     }
+                    // Permissions changed while the session stayed valid: states still waiting in this
+                    // socket's queue were made for the old permissions, and may show scores that this
+                    // co-host may no longer see. They are dropped before the new state is queued. Every
+                    // snapshot is the whole state, so nothing is lost; only a message already being
+                    // written to the network can still arrive.
+                    String allowed = String.join(",", me.permissions());
+                    if (c.permissions != null && !c.permissions.equals(allowed)) c.dropQueuedSnapshots();
+                    c.permissions = allowed;
                     c.send(measured(Audience.COHOST, message(snapshot, Views.cohost(snapshot, who, me), degraded)));
                 } else if (c.grant.session() != null) {
                     c.send(measured(c.grant.audience(), message(snapshot, view(snapshot, who, c.grant), degraded)));
