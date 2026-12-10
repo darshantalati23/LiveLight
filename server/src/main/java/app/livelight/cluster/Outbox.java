@@ -138,9 +138,15 @@ public class Outbox implements SmartLifecycle {
      * relay work at once without waiting for each other or taking the same notes.
      */
     int relayOnce() {
+        // The cutoff is statement_timestamp(), fixed for the statement, so PostgreSQL can use the
+        // (available_at, id) index. clock_timestamp() changes during a scan, so the planner may not
+        // use it as an index bound: with 30,000 notes held back after a Redis outage, Phase 4 read
+        // and filtered every one of them on each claim (7.4 ms against 0.6 ms, docs/performance-results.md).
+        // A note that becomes due while this statement runs is simply claimed by the next one.
+        // The lease itself still starts at clock_timestamp(), the moment of the claim.
         List<Claimed> batch = jdbc.sql("""
                 UPDATE outbox SET available_at = clock_timestamp() + ? * interval '1 millisecond', attempts = attempts + 1
-                WHERE id IN (SELECT id FROM outbox WHERE available_at <= clock_timestamp() ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED)
+                WHERE id IN (SELECT id FROM outbox WHERE available_at <= statement_timestamp() ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED)
                 RETURNING id, room_id, room_version, kind, attempts,
                           (EXTRACT(EPOCH FROM clock_timestamp() - created_at) * 1000)::bigint AS age_ms""")
                 .param(lease.toMillis()).param(BATCH)
