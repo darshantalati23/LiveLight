@@ -29,7 +29,7 @@ import app.livelight.scoring.ScoreService;
  * and the host's desk carried both, so its messages grew by about 2 KB per question for
  * the rest of the event. Now the hot state (room, stage, attempt, queue, people, teams) is
  * read as before, scores arrive already added up by PostgreSQL, and history is limited to
- * a fixed number of recent lines. Older history is one request away (DeskController,
+ * a fixed number of recent lines. Older history is one request away (HistoryController,
  * ReportController); none of it is deleted or summarised away.
  */
 @Component
@@ -57,9 +57,10 @@ public class SnapshotLoader {
     private final TeamService teams;
     private final StageService stages;
     private final CohostStore cohosts;
+    private final HistorySummary summary;
 
     SnapshotLoader(RoomStore rooms, RoundStore rounds, ParticipantService participants, ScoreService scores, RoomEvents events,
-                   TeamService teams, StageService stages, CohostStore cohosts) {
+                   TeamService teams, StageService stages, CohostStore cohosts, HistorySummary summary) {
         this.rooms = rooms;
         this.rounds = rounds;
         this.participants = participants;
@@ -68,6 +69,7 @@ public class SnapshotLoader {
         this.teams = teams;
         this.stages = stages;
         this.cohosts = cohosts;
+        this.summary = summary;
     }
 
     /** Annotated too: calling load(id, needs) on `this` would bypass the proxy and its transaction. */
@@ -86,15 +88,38 @@ public class SnapshotLoader {
         Attempt attempt = rounds.current(room);
         List<Stage> definitions = rooms.stages(roomId);
         Stage current = definitions.stream().filter(s -> s.status() != Stage.Status.UPCOMING).reduce((a, b) -> b).orElse(definitions.getFirst());
-        Views.Desk desk = !needs.desk() ? null : new Views.Desk(scores.page(roomId, Long.MAX_VALUE, RECENT).reversed(), scores.count(roomId),
-                scores.undoable(roomId), events.recent(roomId, RECENT), rounds.outcomes(current.id()), rounds.judgedQuestions(roomId));
+        // Each read is a round trip that every change pays on every replica, so the counts come
+        // in one statement and nothing is read that this snapshot does not show.
+        HistorySummary.Counts counts = summary.read(roomId, current.id(), needs.desk(), needs.players());
+        Views.Desk desk = null;
+        RoomEvents.Event cause;
+        if (needs.desk()) {
+            List<ScoreService.Line> newest = scores.page(roomId, Long.MAX_VALUE, RECENT);
+            RoomEvents.Recent recent = events.recentAndLast(roomId, RECENT);
+            desk = new Views.Desk(newest.reversed(), counts.scoreCount(), undoable(roomId, newest), recent.log(), counts.outcomes(), counts.judgedQuestions());
+            cause = recent.last();
+        } else {
+            cause = events.last(roomId);
+        }
         return new Views.Snapshot(room, current, attempt, attempt == null ? Set.of() : rounds.excluded(attempt.roundId()),
                 participants.all(roomId), scores.totals(roomId, Long.MAX_VALUE), teams.all(roomId), definitions,
                 definitions.stream().filter(s -> s.ordinal() > 1 && s.status() != Stage.Status.UPCOMING)
                         .collect(Collectors.toMap(Stage::id, stages::eligible)),
-                stages.rosters(roomId),
+                // Rosters exist only for completed stages.
+                definitions.stream().anyMatch(s -> s.status() == Stage.Status.COMPLETED) ? stages.rosters(roomId) : Map.of(),
                 attempt != null && attempt.ranked() ? rounds.queue(attempt.id()) : List.of(),
                 attempt != null && attempt.number() > 1 ? rounds.previous(attempt) : List.of(), cohosts.all(roomId),
-                events.last(roomId), desk, needs.players() ? rounds.buzzCounts(roomId) : Map.of());
+                cause, desk, counts.presses());
+    }
+
+    /**
+     * The entry "Undo last" takes back: the newest one that is not an undo and was not undone.
+     * It is nearly always among the newest lines already read; only if none of them qualifies
+     * (a long run of undos) is the ledger searched further back.
+     */
+    private ScoreService.Line undoable(UUID roomId, List<ScoreService.Line> newestFirst) {
+        for (ScoreService.Line line : newestFirst)
+            if (!line.entry().action().equals("undo") && !line.reversed()) return line;
+        return newestFirst.size() < RECENT ? null : scores.undoable(roomId);
     }
 }

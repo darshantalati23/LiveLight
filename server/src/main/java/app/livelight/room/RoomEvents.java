@@ -107,10 +107,29 @@ public class RoomEvents {
                 .param(roomId).param(afterSeq).param(limit).query((rs, i) -> read(rs)).list();
     }
 
-    /** The newest `limit` lines worth showing, oldest first: the host's "just now", not the whole history. */
-    public List<Event> recent(UUID roomId, int limit) {
-        return jdbc.sql("SELECT * FROM (SELECT * FROM room_events WHERE room_id = ? AND kind <> 'QUIET' ORDER BY seq DESC LIMIT ?) r ORDER BY seq")
-                .param(roomId).param(limit).query((rs, i) -> read(rs)).list();
+    /** The newest lines of the log, and the event that caused the room's current version (null without history). */
+    public record Recent(List<Event> log, Event last) {
+    }
+
+    /**
+     * recent() and last() in one statement, for a snapshot that needs both. The newest event
+     * may be a QUIET one the log leaves out, so it is read on its own and the two are merged.
+     */
+    public Recent recentAndLast(UUID roomId, int limit) {
+        Event[] last = new Event[1];
+        List<Event> log = new java.util.ArrayList<>();
+        jdbc.sql("""
+                (SELECT *, true AS newest FROM room_events WHERE room_id = :room ORDER BY seq DESC LIMIT 1)
+                UNION ALL
+                (SELECT *, false AS newest FROM room_events WHERE room_id = :room AND kind <> 'QUIET' ORDER BY seq DESC LIMIT :limit)""")
+                .param("room", roomId).param("limit", limit).query((rs, i) -> {
+                    Event e = read(rs);
+                    if (rs.getBoolean("newest")) last[0] = e;
+                    else log.add(e);
+                    return null;
+                }).list();
+        log.sort(java.util.Comparator.comparingLong(Event::seq));
+        return new Recent(List.copyOf(log), last[0]);
     }
 
     /** The newest event, which caused the room's current version. Null for a room with no history. */

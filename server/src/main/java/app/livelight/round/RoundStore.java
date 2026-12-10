@@ -6,11 +6,8 @@ import static app.livelight.shared.Sql.time;
 import java.time.Instant;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -69,44 +66,6 @@ public class RoundStore {
                 """).param(attempt.roundId()).param(attempt.number()).query((rs, i) ->
                 new Previous(rs.getInt("number"), rs.getString("outcome"), rs.getObject("participant_id", UUID.class),
                         rs.getObject("contestant_id", UUID.class))).list();
-    }
-
-    /**
-     * How each question of one stage ended, for the host's progress rail: "answered" if any
-     * answer was judged correct or partial, "missed" if an attempt was resolved without one.
-     * Questions still open, or never opened, are absent. At most one row per question.
-     */
-    public Map<Integer, String> outcomes(UUID stageId) {
-        Map<Integer, String> outcomes = new TreeMap<>();
-        jdbc.sql("""
-                SELECT d.question_number,
-                       bool_or(b.result IN ('CORRECT', 'PARTIAL')) AS answered, bool_or(a.status = 'RESOLVED') AS resolved
-                FROM rounds d JOIN attempts a ON a.round_id = d.id LEFT JOIN buzzes b ON b.attempt_id = a.id
-                WHERE d.stage_id = ? AND NOT d.practice GROUP BY d.question_number""").param(stageId)
-                .query((rs, i) -> {
-                    if (rs.getBoolean("answered")) outcomes.put(rs.getInt("question_number"), "answered");
-                    else if (rs.getBoolean("resolved")) outcomes.put(rs.getInt("question_number"), "missed");
-                    return null;
-                }).list();
-        return outcomes;
-    }
-
-    /** Distinct questions, over every stage, with at least one judged answer. Practice is not counted. */
-    public int judgedQuestions(UUID roomId) {
-        return jdbc.sql("""
-                SELECT count(DISTINCT (d.stage_id, d.question_number)) FROM rounds d JOIN attempts a ON a.round_id = d.id
-                JOIN buzzes b ON b.attempt_id = a.id WHERE d.room_id = ? AND NOT d.practice AND b.result IS NOT NULL""")
-                .param(roomId).query(Integer.class).single();
-    }
-
-    /** Each player's accepted presses outside practice, counted by PostgreSQL rather than from the event history. */
-    public Map<UUID, Long> buzzCounts(UUID roomId) {
-        Map<UUID, Long> counts = new HashMap<>();
-        jdbc.sql("""
-                SELECT b.participant_id, count(*) AS n FROM rounds d JOIN attempts a ON a.round_id = d.id JOIN buzzes b ON b.attempt_id = a.id
-                WHERE d.room_id = ? AND NOT d.practice GROUP BY b.participant_id""").param(roomId)
-                .query((rs, i) -> counts.put(rs.getObject("participant_id", UUID.class), rs.getLong("n"))).list();
-        return counts;
     }
 
     private static Attempt.Buzz mapBuzz(ResultSet rs) throws SQLException {
