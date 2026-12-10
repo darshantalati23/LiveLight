@@ -27,7 +27,7 @@ function table(config: Partial<EventConfig> = {}, stage: Partial<Stage> = {}, pl
   players.forEach((id) => send({ type: 'join', participantId: id, name: id }, as(id)))
   const buzz = (id: string, wait?: number) =>
     send({ type: 'buzz', participantId: id, question: room.round.question, attempt: room.round.attempt }, as(id), wait)
-  const judge = (id: string, result: 'correct' | 'incorrect' | 'partial' | 'void', actor: Actor = host) =>
+  const judge = (id: string, result: 'correct' | 'incorrect' | 'partial' | 'void' | 'pass', actor: Actor = host) =>
     send({ type: 'judge', result, participantId: id, question: room.round.question, attempt: room.round.attempt }, actor)
   return { send, buzz, judge, get room() { return room } }
 }
@@ -105,6 +105,21 @@ describe('ranked', () => {
     t.judge('ann', 'incorrect')
     expect(t.room.phase).toBe('answering')
     expect(t.room.round.buzzes[1].state).toBe('answering')
+  })
+
+  // LL-006: the same rules as the server's RoundService.
+  it('passes to the next on a pass, and a void closes the queue', () => {
+    const t = table({ captureWindowMs: 1000 }, { mode: 'ranked' })
+    t.send({ type: 'event.start' })
+    t.send({ type: 'round.arm' })
+    t.buzz('ann')
+    t.buzz('bo', 100)
+    t.buzz('cy', 200)
+    t.judge('ann', 'pass')
+    expect(t.room.round.buzzes[1].state).toBe('answering')
+    t.judge('bo', 'void')
+    expect(t.room.phase).toBe('resolved')
+    expect(t.room.round.buzzes[2].state).not.toBe('answering')
   })
 })
 
